@@ -440,6 +440,7 @@ h3{
 /* ---------------- status line ---------------- */
 
 footer{
+  grid-column:1 / -1;
   margin-top:34px;
   padding-top:14px;
   border-top:1px solid var(--line-strong);
@@ -513,9 +514,9 @@ umbral), barra de progreso como relleno sólido sobre pista #1b201e.
 STORY: Francisco abre la pestaña, lee el % restante de Codex y de Antigravity, ve cuándo
 resetea y cierra; nunca interactúa salvo el botón refrescar.
 FIRST VIEWPORT: cabecera "Cuotas IA" + estado en vivo; a la izquierda la lectura grande de
-Codex con su barra y la tabla de uso diario; a la derecha Antigravity (Gemini y Claude/GPT,
-semanal y 5 h); abajo una status line tipo prompt con la edad del snapshot y el caret.
-FORM: terminal oscuro (dirección fijada por el usuario), posición 1 de una lista de una.
+Codex con su barra; a la derecha Antigravity (Gemini y Claude/GPT, semanal y 5 h). La tabla
+de uso diario sigue debajo; la status line con edad y caret queda visible al pie.
+FORM: terminal oscuro, dirección fijada por el usuario; no hubo concept roll ni seed key.
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the
 verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
 
@@ -550,6 +551,10 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       </div>
     </section>
 
+    <footer>
+      <span><span class="prompt">francisco@desktop</span>:<span class="path">~/cuotas-ia</span>$ <span class="cmd" id="foot">en espera</span><span class="caret"></span></span>
+    </footer>
+
     <!-- ============ USO DIARIO ============ -->
     <section id="usage" aria-labelledby="h-usage">
       <h2 id="h-usage">uso diario <span class="tag">codex · tokens</span></h2>
@@ -560,10 +565,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     </section>
 
   </main>
-
-  <footer>
-    <span><span class="prompt">francisco@desktop</span>:<span class="path">~/cuotas-ia</span>$ <span class="cmd" id="foot">en espera</span><span class="caret"></span></span>
-  </footer>
 
 </div>
 
