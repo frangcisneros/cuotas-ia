@@ -20,10 +20,10 @@ no hace nada.
 
 ## Qué muestra
 
-- **Codex** — % restante de la ventana, fecha de reset, plan, tokens por día y el
+- **Codex** — % restante de la ventana, fecha y tiempo hasta el reset, plan, tokens por día y el
   crédito de reset disponible si lo hay.
-- **Antigravity** — Gemini y Claude/GPT, ventana semanal y de 5 h, con su fecha de
-  reset.
+- **Antigravity** — Gemini y Claude/GPT, ventana semanal y de 5 h, con fecha y tiempo
+  hasta cada reset.
 
 ## Cómo obtiene los datos
 
@@ -40,7 +40,8 @@ Ninguna de las dos fuentes corre prompts ni escribe nada. No hay llamadas a BigQ
 hilo de fondo cada 120 s y el HTTP sirve el snapshot en memoria, así que la página
 responde en milisegundos. El botón `refrescar` fuerza una lectura nueva.
 
-Si una fuente se cae, la otra sigue mostrándose y el error aparece en su bloque.
+Si una lectura falla, el panel conserva el último dato de esa fuente y avisa que no
+se pudo actualizar. La otra fuente sigue mostrándose.
 
 ## Archivos
 

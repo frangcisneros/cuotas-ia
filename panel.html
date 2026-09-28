@@ -611,6 +611,17 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       });
   }
 
+  function untilReset(value) {
+    if (!value) return "—";
+    var target = typeof value === "number" ? value * 1000 : new Date(value).getTime();
+    if (!isFinite(target)) return "—";
+    var minutes = Math.ceil((target - Date.now()) / 60000);
+    if (minutes <= 0) return "reset pendiente";
+    var days = Math.floor(minutes / 1440);
+    var hours = Math.floor((minutes % 1440) / 60);
+    return days + "d " + hours + "h " + (minutes % 60) + "m";
+  }
+
   function ago(sec) {
     if (sec === null || sec === undefined) return "—";
     if (sec < 60) return "hace " + sec + " s";
@@ -700,7 +711,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     var box = $("codex-body");
     var plan = $("codex-plan");
 
-    if (err) {
+    if (err && !c) {
       plan.textContent = "";
       box.innerHTML =
         '<div class="state-box err"><span class="state-title">sin respuesta de Codex</span>' +
@@ -729,6 +740,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
           '<div class="figure-meta">' +
             "<span>" + windowLabel(c.window_minutes) + "</span>" +
             "<span>resetea <b>" + when(c.resets_at) + "</b></span>" +
+            "<span>faltan <b>" + untilReset(c.resets_at) + "</b></span>" +
             "<span>usado <b>" + pct(c.used_percent) + "</b></span>" +
           "</div>" +
         "</div>" +
@@ -789,6 +801,10 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
         return "<div><dt>" + esc(p[0]) + "</dt><dd>" + esc(p[1]) + "</dd></div>";
       }).join("") + "</dl></div>";
 
+    if (err) {
+      html += '<p class="empty" role="status">No se pudo actualizar Codex; se muestra la última lectura.</p>';
+    }
+
     $("usage-body").innerHTML = usage;
     $("usage-body").querySelectorAll(".track i").forEach(function (el) {
       fill(el, Number(el.getAttribute("data-w")));
@@ -803,7 +819,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
   function renderAgy(rows, err) {
     var box = $("agy-body");
 
-    if (err) {
+    if (err && (!rows || !rows.length)) {
       box.innerHTML =
         '<div class="state-box err"><span class="state-title">sin respuesta de Antigravity</span>' +
         "<code>" + esc(err) + "</code><br>El CLI <code>agy</code> no devolvió la cuota. " +
@@ -830,6 +846,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
           '<div class="row">' +
             '<span class="row-label">' + esc(windowEs(r.window)) +
               '<span class="row-sub">reset ' + esc(whenShort(r.resets_at)) + "</span>" +
+              '<span class="row-sub">faltan ' + esc(untilReset(r.resets_at)) + "</span>" +
             "</span>" +
             '<span class="row-value" style="color:' + color + '">' +
               pct(r.remaining) +
@@ -840,6 +857,10 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       });
       html += "</div></div>";
     });
+
+    if (err) {
+      html += '<p class="empty" role="status">No se pudo actualizar Antigravity; se muestra la última lectura.</p>';
+    }
 
     box.innerHTML = html;
     box.querySelectorAll(".bar i").forEach(function (el) {
@@ -870,8 +891,11 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       sub.textContent = "";
     } else if (cxErr || agErr) {
       head.textContent = "parcial";
-      var missing = [cxErr && "Codex", agErr && "Antigravity"].filter(Boolean);
-      sub.textContent = " · " + missing.join(" y ") + " sin responder";
+      var missing = [
+        cxErr && (s.codex ? "Codex con dato anterior" : "Codex sin responder"),
+        agErr && (s.antigravity ? "Antigravity con dato anterior" : "Antigravity sin responder")
+      ].filter(Boolean);
+      sub.textContent = " · " + missing.join(" · ");
     } else {
       head.textContent = "actualizado " + ago(s.age_seconds);
       sub.textContent = " · refresco cada " + s.refresh_seconds + " s";

@@ -99,7 +99,7 @@ components:
 
 **Creative North Star: "La Lectura de Reojo"**
 
-El panel existe para abrirse, leerse y cerrarse: cuánta cuota resta de Codex y de Antigravity, cuándo resetea, y nada más. Responde en la gramática de una terminal —fondo plano, tipografía monoespaciada, reglas de 1 px— y no en la de un dashboard. Rechaza explícitamente la grilla de tarjetas iguales con número grande y etiqueta chica que esta categoría entrega por defecto.
+El panel existe para abrirse, leerse y cerrarse: cuánta cuota resta de Codex y de Antigravity, la fecha y el tiempo hasta cada reset, y nada más. Responde en la gramática de una terminal —fondo plano, tipografía monoespaciada, reglas de 1 px— y no en la de un dashboard. Rechaza explícitamente la grilla de tarjetas iguales con número grande y etiqueta chica que esta categoría entrega por defecto.
 
 La densidad es alta sin ruido: las dos cuotas entran en dos columnas (`1.45fr / 1fr`) sin scroll a 1440×800 y 500×800; la tabla de uso diario sigue debajo y puede requerir scroll. La jerarquía la marca el tamaño tipográfico y el color semántico, no las cajas. El color solo aparece donde hay dato: verde, ámbar o rojo según el porcentaje restante; el resto de la pantalla es carbón y gris.
 
@@ -221,6 +221,7 @@ Bordes: siempre `1px solid`, en `line` para repetirse y en `line-strong` para ma
 
 - **Shape:** grilla `1fr auto` con padding `11px 0` y regla inferior `line`; la barra ocupa `grid-column: 1 / -1`.
 - **Value:** 15 px bold alineado a la derecha, coloreado por el semáforo.
+- **Reset:** fecha corta y contador `d/h/m` en dos líneas secundarias; se recalcula con cada lectura del panel, cada 15 s.
 - **Bar:** 7 px, pista `track`, relleno del mismo color del value.
 
 ### Usage Table
