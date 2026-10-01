@@ -512,7 +512,7 @@ OWN-WORLD: fondo #0c0e0d plano sin glow ni gradientes, JetBrains Mono self-hoste
 cara, secciones delimitadas por reglas de 1px, color solo en dato (verde/ámbar/rojo según
 umbral), barra de progreso como relleno sólido sobre pista #1b201e.
 STORY: Francisco abre la pestaña, lee el % restante de Codex y de Antigravity, ve cuándo
-resetea y cierra; nunca interactúa salvo el botón refrescar.
+resetea y cierra; nunca interactúa salvo el botón actualizar.
 FIRST VIEWPORT: cabecera "Cuotas IA" + estado en vivo; a la izquierda la lectura grande de
 Codex con su barra; a la derecha Antigravity (Gemini y Claude/GPT, semanal y 5 h). La tabla
 de uso diario sigue debajo; la status line con edad y caret queda visible al pie.
@@ -528,7 +528,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       <span class="dot" id="dot"></span><b id="headline">leyendo fuentes…</b>
       <span id="subline"></span>
     </p>
-    <button class="btn" id="refresh" type="button">refrescar</button>
+    <button class="btn" id="refresh" type="button">actualizar</button>
   </header>
 
   <main>
@@ -571,8 +571,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
 <script>
 (function () {
   "use strict";
-
-  var POLL_MS = 15000;
 
   var $ = function (id) { return document.getElementById(id); };
 
@@ -871,6 +869,22 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
   /* ---------------- estado global ---------------- */
 
   var busy = false;
+  var lastSnapshot = null;
+  var pollTimer = null;
+
+  function setBusy(state) {
+    busy = state;
+    var btn = $("refresh");
+    var dot = $("dot");
+    btn.disabled = state;
+    btn.textContent = state ? "actualizando…" : "actualizar";
+    if (state) {
+      dot.className = "dot busy";
+      $("headline").textContent = "actualizando fuentes…";
+      $("subline").textContent = "";
+      $("foot").textContent = "actualizando…";
+    }
+  }
 
   function paintHeader(s) {
     var dot = $("dot");
@@ -882,13 +896,16 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     var cxErr = s.codex_error;
     var agErr = s.antigravity_error;
     var noData = !s.codex && !s.antigravity;
-    var stale = s.age_seconds !== null && s.age_seconds > s.refresh_seconds * 2;
+    var isRefreshing = busy || s.refreshing;
 
-    dot.className = "dot " + (noData ? "busy" : (cxErr || agErr ? "down" : "live"));
+    dot.className = "dot " + (noData || isRefreshing ? "busy" : (cxErr || agErr ? "down" : "live"));
 
-    if (noData) {
-      head.textContent = busy ? "leyendo fuentes…" : "esperando primera lectura";
+    if (isRefreshing) {
+      head.textContent = "actualizando fuentes…";
       sub.textContent = "";
+    } else if (noData) {
+      head.textContent = "esperando lectura";
+      sub.textContent = " · presioná actualizar";
     } else if (cxErr || agErr) {
       head.textContent = "parcial";
       var missing = [
@@ -897,18 +914,16 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       ].filter(Boolean);
       sub.textContent = " · " + missing.join(" · ");
     } else {
-      head.textContent = "actualizado " + ago(s.age_seconds);
-      sub.textContent = " · refresco cada " + s.refresh_seconds + " s";
+      var age = s.updated_at ? Math.max(0, Math.round(Date.now() / 1000 - s.updated_at)) : s.age_seconds;
+      head.textContent = "actualizado " + ago(age);
+      sub.textContent = " · manual";
     }
-    if (stale && !noData) { sub.textContent += " · desactualizado"; }
 
-    var next = s.age_seconds === null
-      ? "primera lectura en curso"
-      : "próxima lectura en " + Math.max(0, s.refresh_seconds - s.age_seconds) + " s";
-    foot.textContent = (busy ? "refrescando…" : next) +
+    foot.textContent = (isRefreshing ? "actualizando…" : "actualización manual") +
       " · snapshot de " + when(s.updated_at);
 
-    btn.disabled = busy;
+    btn.disabled = isRefreshing;
+    btn.textContent = isRefreshing ? "actualizando…" : "actualizar";
   }
 
   function render(s) {
@@ -920,40 +935,63 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
   function pull() {
     return fetch("/api/quota", { cache: "no-store" })
       .then(function (r) { return r.json(); })
-      .then(function (s) { render(s); return s; })
+      .then(function (s) {
+        lastSnapshot = s;
+        if (!busy) {
+          render(s);
+        }
+        return s;
+      })
       .catch(function (e) {
+        setBusy(false);
         $("dot").className = "dot down";
         $("headline").textContent = "panel caído";
         $("subline").textContent = " · " + e.message;
       });
   }
 
-  function manualRefresh() {
-    if (busy) { return; }
-    busy = true;
-    $("refresh").disabled = true;
-    $("foot").textContent = "refrescando…";
-    fetch("/api/refresh").catch(function () {});
+  function waitForUpdate(targetTimestamp) {
+    if (pollTimer) clearInterval(pollTimer);
     var waited = 0;
-    var iv = setInterval(function () {
-      waited += 2000;
+    pollTimer = setInterval(function () {
+      waited += 1500;
       pull().then(function (s) {
-        if (s && s.age_seconds !== null && s.age_seconds < 10) {
-          clearInterval(iv);
-          busy = false;
+        if (!s) return;
+        var hasNewData = s.updated_at && (targetTimestamp === null || s.updated_at !== targetTimestamp);
+        if ((!s.refreshing && hasNewData) || waited >= 150000) {
+          clearInterval(pollTimer);
+          pollTimer = null;
+          setBusy(false);
           render(s);
-        } else if (waited > 150000) {
-          clearInterval(iv);
-          busy = false;
         }
       });
-    }, 2000);
+    }, 1500);
+  }
+
+  function manualRefresh() {
+    if (busy) { return; }
+    setBusy(true);
+    var prev = lastSnapshot ? lastSnapshot.updated_at : null;
+    fetch("/api/refresh")
+      .then(function () {
+        waitForUpdate(prev);
+      })
+      .catch(function (e) {
+        setBusy(false);
+        $("dot").className = "dot down";
+        $("headline").textContent = "error al pedir actualización";
+        $("subline").textContent = " · " + e.message;
+      });
   }
 
   $("refresh").addEventListener("click", manualRefresh);
 
-  pull();
-  setInterval(pull, POLL_MS);
+  pull().then(function (s) {
+    if (s && (s.refreshing || !s.updated_at)) {
+      setBusy(true);
+      waitForUpdate(s ? s.updated_at : null);
+    }
+  });
 })();
 </script>
 </body>

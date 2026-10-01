@@ -11,12 +11,22 @@ Doble clic en `toggle.bat`: si el server está apagado lo prende en segundo plan
 `start.bat`, o desde una terminal:
 
 ```
-"C:\Program Files\Python314\python.exe" server.py
+py -3 server.py
 ```
 
 Opciones: `server.py --port 9000`. El server se queda corriendo hasta que lo apagues
-o reinicies la PC: solo consulta las dos fuentes cada 120 s, en el resto del tiempo
-no hace nada.
+o reinicies la PC: no consulta las fuentes automáticamente en segundo plano; solo
+responde las peticiones HTTP y actualiza cuando se presiona el botón.
+
+## Arranque automático
+
+Al iniciar sesión de Windows el server ya está corriendo, sin ventana: hay un
+`cuotas-ia.vbs` en la carpeta Startup
+(`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`) que lo levanta con
+`py -3 server.py` y ventana oculta. No abre el browser.
+
+Si movés el repo o cambiás de máquina hay que rehacerlo: el `.vbs` tiene el path
+al repo hardcodeado.
 
 ## Qué muestra
 
@@ -36,9 +46,10 @@ Ninguna de las dos fuentes corre prompts ni escribe nada. No hay llamadas a BigQ
 
 ## Por qué hay cache
 
-`agy` tarda ~22 s y el app-server de Codex ~10 s. Las dos fuentes se consultan en un
-hilo de fondo cada 120 s y el HTTP sirve el snapshot en memoria, así que la página
-responde en milisegundos. El botón `refrescar` fuerza una lectura nueva.
+`agy` tarda ~22 s y el app-server de Codex ~10 s. Las fuentes se consultan bajo demanda
+mediante el botón `actualizar` (o en la primera carga si aún no hay datos) y el HTTP sirve
+el snapshot en memoria, así que la navegación responde en milisegundos. No hay lecturas
+automáticas periódicas.
 
 Si una lectura falla, el panel conserva el último dato de esa fuente y avisa que no
 se pudo actualizar. La otra fuente sigue mostrándose.

@@ -8,8 +8,8 @@ Dos fuentes, ninguna gasta cuota:
                 -> account/usage/read       -> buckets diarios de tokens
   Antigravity   agy --print "/quota"        -> TSV de 4 filas (semanal y 5 h)
 
-Ambas tardan (agy ~22 s, app-server ~10 s), así que se consultan en un hilo de
-fondo con cache de REFRESH_S. El HTTP solo sirve el snapshot en memoria.
+Ambas tardan (agy ~22 s, app-server ~10 s). Se consultan bajo demanda
+(actualización manual). El HTTP solo sirve el snapshot en memoria.
 
     python server.py            # 127.0.0.1:8765
     python server.py --port N
@@ -26,9 +26,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
 PORT = 8765
-REFRESH_S = 120          # cadencia de refresco en background (el panel original: ~2 min)
 FETCH_TIMEOUT = 120      # tope duro por fuente
 BASE = os.path.dirname(os.path.abspath(__file__))
+NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 AGY = os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe")
 
@@ -58,6 +58,7 @@ def _rpc(exe, requests, timeout=60):
         [exe, "app-server"],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
         text=True, encoding="utf-8", errors="replace", cwd=BASE,
+        creationflags=NO_WINDOW,
     )
     results = {}
     want = {r["id"] for r in requests}
@@ -174,6 +175,7 @@ def antigravity_quota():
         [AGY, "--print", "/quota"],
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         timeout=FETCH_TIMEOUT, cwd=BASE,
+        creationflags=NO_WINDOW,
     )
     if proc.returncode != 0:
         tail = (proc.stderr or proc.stdout or "").strip().splitlines()
@@ -245,12 +247,6 @@ def refresh():
             STATE["refreshing"] = False
 
 
-def refresh_loop():
-    while True:
-        refresh()
-        time.sleep(REFRESH_S)
-
-
 def snapshot():
     with _LOCK:
         data = dict(STATE)
@@ -258,7 +254,7 @@ def snapshot():
         data["age_seconds"] = round(time.time() - data["updated_at"])
     else:
         data["age_seconds"] = None
-    data["refresh_seconds"] = REFRESH_S
+    data["refresh_seconds"] = None
     return data
 
 
@@ -332,8 +328,6 @@ def main():
     global PORT
     if "--port" in sys.argv:
         PORT = int(sys.argv[sys.argv.index("--port") + 1])
-
-    threading.Thread(target=refresh_loop, daemon=True).start()
 
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print("Cuotas IA -> http://%s:%d/" % (HOST, PORT))

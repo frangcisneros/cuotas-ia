@@ -4,7 +4,6 @@ rem Si el puerto 8765 esta escuchando, lo apaga. Si no, lo prende oculto
 rem (sin ventana) y queda corriendo hasta que lo apagues o apagues la PC.
 setlocal
 cd /d "%~dp0"
-set "PY=C:\Program Files\Python314\python.exe"
 set "HOSTPORT=127.0.0.1:8765"
 
 set "RUNNING="
@@ -21,7 +20,7 @@ if defined RUNNING (
 echo Prendiendo server en segundo plano...
 del "server.log" 2>nul
 del "server.err.log" 2>nul
-powershell -NoProfile -Command "Start-Process -FilePath '%PY%' -ArgumentList 'server.py' -WorkingDirectory '%CD%' -WindowStyle Hidden -RedirectStandardOutput 'server.log' -RedirectStandardError 'server.err.log'"
+powershell -NoProfile -Command "Start-Process -FilePath 'py' -ArgumentList '-3','server.py' -WorkingDirectory '%CD%' -WindowStyle Hidden -RedirectStandardOutput 'server.log' -RedirectStandardError 'server.err.log'"
 
 rem el server puede tardar unos segundos en bindear el puerto
 set /a TRIES=0
