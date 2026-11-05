@@ -5,7 +5,6 @@ Tres fuentes, ninguna gasta cuota:
 
   Codex         codex app-server (stdio, JSON-RPC)
                 -> account/rateLimits/read  -> usedPercent, ventana, resetsAt, plan
-                -> account/usage/read       -> buckets diarios de tokens
   Antigravity   agy --print "/quota"        -> TSV de 4 filas (semanal y 5 h)
   OpenCode Go   GET opencode.ai/zen/go/v1/usage -> rolling (5 h), weekly, monthly
 
@@ -136,11 +135,9 @@ def codex_quota():
         {"jsonrpc": "2.0", "id": 1, "method": "initialize",
          "params": {"clientInfo": {"name": "cuotas-ia", "title": "cuotas-ia", "version": "1.0"}}},
         {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},
-        {"jsonrpc": "2.0", "id": 3, "method": "account/usage/read", "params": {}},
     ], timeout=FETCH_TIMEOUT)
 
     limits = res[2] or {}
-    usage = res[3] or {}
     root = limits.get("rateLimits") or {}
     primary = root.get("primary") or {}
 
@@ -152,15 +149,7 @@ def codex_quota():
         "reached_type": root.get("rateLimitReachedType"),
         "spend_control_reached": root.get("spendControlReached"),
         "account_id": limits.get("accountId"),
-        "daily": [
-            {"date": b.get("startDate"), "tokens": b.get("tokens")}
-            for b in (usage.get("dailyUsageBuckets") or [])
-        ],
     }
-
-    summary = usage.get("summary") or {}
-    if summary:
-        out["summary"] = summary
 
     credits = limits.get("rateLimitResetCredits") or {}
     out["reset_credits"] = {

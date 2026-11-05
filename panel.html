@@ -96,6 +96,21 @@ h1{
 
 .head-meta b{color:var(--text);font-weight:400}
 
+.head-nudge{
+  display:inline-block;
+  margin-left:9px;
+  padding:0 7px;
+  border:1px solid #5a4620;
+  border-radius:2px;
+  color:var(--warn);
+  font-size:11.5px;
+  letter-spacing:.05em;
+  text-transform:lowercase;
+  white-space:nowrap;
+  vertical-align:1px;
+}
+.head-nudge[hidden]{display:none}
+
 .dot{
   display:inline-block;
   width:7px;height:7px;
@@ -177,13 +192,6 @@ h2 .tag{
 h2 .hname{white-space:nowrap}
 
 .group + .group{margin-top:22px}
-
-#usage{
-  grid-column:1 / -1;
-  margin-top:32px;
-  padding-top:26px;
-  border-top:1px solid var(--line);
-}
 
 /* datos de cuenta en línea: cada par es una unidad indivisible, la lista envuelve */
 .facts{
@@ -301,6 +309,15 @@ h3{
   color:var(--text-dim);
   margin-top:2px;
 }
+/* aviso de cuota por vencer: solo en ventanas semanales y mensuales */
+.row-sub.soon,.figure-meta .soon{color:var(--warn)}
+.row-sub.soon b,.figure-meta .soon b{color:var(--warn)}
+.nudge-mark{
+  display:inline-block;
+  margin-right:7px;
+  color:var(--warn);
+  animation:pulse 1.6s ease-in-out infinite;
+}
 .row-value{
   font-size:15px;
   font-weight:700;
@@ -324,76 +341,6 @@ h3{
   transform:scaleX(0);
   transition:transform .85s cubic-bezier(.16,1,.3,1);
 }
-
-/* ---------------- uso diario ---------------- */
-
-.usage{
-  margin-top:14px;
-  width:100%;
-  border-collapse:collapse;
-  font-size:13px;
-}
-.usage caption{
-  caption-side:top;
-  text-align:left;
-  color:var(--text-dim);
-  font-size:12px;
-  padding-bottom:9px;
-  letter-spacing:.04em;
-}
-.usage th{
-  text-align:left;
-  font-weight:400;
-  color:var(--text-dim);
-  font-size:11.5px;
-  letter-spacing:.06em;
-  padding:0 12px 7px 0;
-  border-bottom:1px solid var(--line);
-}
-.usage th:last-child{text-align:right;padding-right:0}
-.usage td{
-  padding:7px 12px 7px 0;
-  border-bottom:1px solid var(--line);
-  vertical-align:middle;
-}
-.usage td:last-child{
-  padding-right:0;
-  text-align:right;
-  white-space:nowrap;
-}
-/* fecha y tokens se contraen a su contenido: todo el sobrante es para la escala */
-.usage th:first-child,.usage td:first-child{width:88px}
-.usage th:last-child,.usage td:last-child{width:1%}
-.usage tr:last-child td{border-bottom:0}
-.usage tbody tr{transition:background .14s ease}
-.usage tbody tr:hover{background:var(--surface)}
-
-.usage .day{color:var(--text)}
-.usage .track{
-  display:block;
-  width:100%;
-  height:6px;
-  background:var(--track);
-  border-radius:2px;
-  overflow:hidden;
-}
-.usage .track i{
-  display:block;
-  height:100%;
-  width:0;
-  background:#3f6f5b;
-  transform-origin:left center;
-  transform:scaleX(0);
-  transition:transform .85s cubic-bezier(.16,1,.3,1);
-}
-.usage tbody tr:hover .track i{background:var(--ok)}
-
-.peak{
-  color:var(--text-dim);
-  font-size:12px;
-  margin-top:10px;
-}
-.peak b{color:var(--text);font-weight:400;white-space:nowrap}
 
 /* ---------------- crédito ---------------- */
 
@@ -529,8 +476,7 @@ STORY: Francisco abre la pestaña, lee el % restante de Codex, de OpenCode Go y 
 resetea y cierra; nunca interactúa salvo el botón actualizar.
 FIRST VIEWPORT: cabecera "Cuotas IA" + estado en vivo; a la izquierda la lectura grande de
 Codex con su barra y debajo OpenCode Go (5 h, semanal y mensual); a la derecha Antigravity
-(Gemini y Claude/GPT, semanal y 5 h). La tabla de uso diario sigue debajo; la status line con
-edad y caret queda visible al pie.
+(Gemini y Claude/GPT, semanal y 5 h). La status line con edad y caret queda visible al pie.
 FORM: terminal oscuro, dirección fijada por el usuario; no hubo concept roll ni seed key.
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the
 verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
@@ -542,6 +488,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     <p class="head-meta">
       <span class="dot" id="dot"></span><b id="headline">leyendo fuentes…</b>
       <span id="subline"></span>
+      <span class="head-nudge" id="head-nudge" hidden>cuota por vencer</span>
     </p>
     <button class="btn" id="refresh" type="button">actualizar</button>
   </header>
@@ -582,15 +529,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     <footer>
       <span><span class="prompt">francisco@desktop</span>:<span class="path">~/cuotas-ia</span>$ <span class="cmd" id="foot">en espera</span><span class="caret"></span></span>
     </footer>
-
-    <!-- ============ USO DIARIO ============ -->
-    <section id="usage" aria-labelledby="h-usage">
-      <h2 id="h-usage">uso diario <span class="tag">codex · tokens</span></h2>
-
-      <div id="usage-body">
-        <div class="empty">consultando <code>account/usage/read</code>…</div>
-      </div>
-    </section>
 
   </main>
 
@@ -646,6 +584,57 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     var days = Math.floor(minutes / 1440);
     var hours = Math.floor((minutes % 1440) / 60);
     return days + "d " + hours + "h " + (minutes % 60) + "m";
+  }
+
+  /* el aviso de "usá la cuota" solo mira ventanas semanales y mensuales:
+     las de 5 h resetean demasiado seguido como para empujar a gastar */
+  function windowInfo(name) {
+    var n = String(name || "").toLowerCase();
+    if (n.indexOf("five hour") >= 0 || n.indexOf("5 horas") >= 0) {
+      return { seconds: 5 * 3600, nudge: false };
+    }
+    if (n.indexOf("week") >= 0 || n.indexOf("semanal") >= 0) {
+      return { seconds: 7 * 86400, nudge: true };
+    }
+    if (n.indexOf("month") >= 0 || n.indexOf("mensual") >= 0) {
+      return { seconds: 30 * 86400, nudge: true };
+    }
+    if (n.indexOf("day") >= 0 || n.indexOf("diari") >= 0) {
+      return { seconds: 86400, nudge: false };
+    }
+    return { seconds: null, nudge: false };
+  }
+
+  function codexWindowInfo(minutes) {
+    if (!minutes) return { seconds: null, nudge: false };
+    return { seconds: minutes * 60, nudge: minutes >= 6 * 1440 };
+  }
+
+  /* true en el último 20 % de la ventana si todavía queda cuota para gastar */
+  function isSoon(remaining, resetsAt, info) {
+    if (!info || !info.nudge || !info.seconds) return false;
+    if (remaining === null || remaining === undefined || remaining < 25) return false;
+    var target = typeof resetsAt === "number" ? resetsAt * 1000 : new Date(resetsAt).getTime();
+    if (!isFinite(target)) return false;
+    var left = (target - Date.now()) / 1000;
+    return left > 0 && left <= info.seconds * 0.2;
+  }
+
+  function soonSources(s) {
+    var found = [];
+    var c = s.codex;
+    if (c && c.used_percent !== null && c.used_percent !== undefined) {
+      if (isSoon(100 - c.used_percent, c.resets_at, codexWindowInfo(c.window_minutes))) {
+        found.push("codex");
+      }
+    }
+    (s.antigravity || []).forEach(function (r) {
+      if (isSoon(r.remaining, r.resets_at, windowInfo(r.window))) { found.push("antigravity"); }
+    });
+    ((s.opencode && s.opencode.rows) || []).forEach(function (r) {
+      if (isSoon(r.remaining, r.resets_at, windowInfo(r.window))) { found.push("opencode"); }
+    });
+    return found.filter(function (v, i) { return found.indexOf(v) === i; });
   }
 
   function ago(sec) {
@@ -743,14 +732,13 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
         '<div class="state-box err"><span class="state-title">sin respuesta de Codex</span>' +
         "<code>" + esc(err) + "</code><br>El app-server local no contestó. " +
         "Abrí Codex Desktop una vez y volvé a refrescar.</div>";
-      $("usage-body").innerHTML =
-        '<div class="state-box err">Sin datos de uso hasta que Codex responda.</div>';
       return;
     }
     if (!c) { return; }
 
     var remaining = c.used_percent === null || c.used_percent === undefined
       ? null : 100 - c.used_percent;
+    var cxSoon = isSoon(remaining, c.resets_at, codexWindowInfo(c.window_minutes));
 
     plan.textContent = "";
 
@@ -766,7 +754,9 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
           '<div class="figure-meta">' +
             "<span>" + windowLabel(c.window_minutes) + "</span>" +
             "<span>resetea <b>" + when(c.resets_at) + "</b></span>" +
-            "<span>faltan <b>" + untilReset(c.resets_at) + "</b></span>" +
+            "<span" + (cxSoon ? ' class="soon"' : "") + ">" +
+              (cxSoon ? '<span class="nudge-mark" aria-hidden="true">●</span>usá la cuota · ' : "") +
+              "faltan <b>" + untilReset(c.resets_at) + "</b></span>" +
             "<span>usado <b>" + pct(c.used_percent) + "</b></span>" +
           "</div>" +
         "</div>" +
@@ -776,33 +766,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
         "</div>" +
         '<div class="meter-scale"><span>0</span><span>50</span><span>100</span></div>' +
       "</div>";
-
-    /* uso diario + crédito: franja inferior de ancho completo */
-    var daily = c.daily || [];
-    var usage = '<div class="empty">sin uso registrado.</div>';
-    if (daily.length) {
-      var peak = daily.reduce(function (m, d) { return Math.max(m, d.tokens || 0); }, 0);
-      usage = '<table class="usage">' +
-        "<caption>tokens por día · " + daily.length + " días con uso</caption>" +
-        "<thead><tr><th>fecha</th><th>escala</th><th>tokens</th></tr></thead><tbody>";
-      daily.forEach(function (d) {
-        var w = peak ? Math.round((d.tokens / peak) * 100) : 0;
-        /* un día con uso mínimo debe dejar trazo: 0.6 % ≈ 4 px de barra */
-        if (d.tokens > 0 && w < 0.6) { w = 0.6; }
-        var parts = String(d.date || "").split("-");
-        var fecha = parts.length === 3 ? parts[2] + "/" + parts[1] : d.date;
-        usage +=
-          "<tr>" +
-            '<td class="day">' + esc(fecha) + "</td>" +
-            '<td><span class="track"><i data-k="d-' + esc(d.date) +
-              '" data-w="' + w + '"></i></span></td>' +
-            "<td>" + num(d.tokens) + "</td>" +
-          "</tr>";
-      });
-      usage += "</tbody></table>";
-      usage += '<p class="peak">pico diario <b>' + num(peak) + "</b> · acumulado " +
-        "<b>" + num((c.summary && c.summary.lifetimeTokens) || null) + "</b> tokens</p>";
-    }
 
     /* crédito y datos de cuenta: van en la columna de codex */
     var rc = c.reset_credits || {};
@@ -830,11 +793,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     if (err) {
       html += '<p class="empty" role="status">No se pudo actualizar Codex; se muestra la última lectura.</p>';
     }
-
-    $("usage-body").innerHTML = usage;
-    $("usage-body").querySelectorAll(".track i").forEach(function (el) {
-      fill(el, Number(el.getAttribute("data-w")));
-    });
 
     box.innerHTML = html;
     fill($("cx-meter"), remaining === null ? 0 : remaining);
@@ -868,11 +826,14 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
       g.items.forEach(function (r) {
         var key = "ag-" + g.name + "-" + r.window;
         var color = tone(r.remaining);
+        var soon = isSoon(r.remaining, r.resets_at, windowInfo(r.window));
         html +=
           '<div class="row">' +
             '<span class="row-label">' + esc(windowEs(r.window)) +
               '<span class="row-sub">reset ' + esc(whenShort(r.resets_at)) + "</span>" +
-              '<span class="row-sub">faltan ' + esc(untilReset(r.resets_at)) + "</span>" +
+              '<span class="row-sub' + (soon ? " soon" : "") + '">' +
+                (soon ? '<span class="nudge-mark" aria-hidden="true">●</span>usá la cuota · ' : "") +
+                "faltan " + esc(untilReset(r.resets_at)) + "</span>" +
             "</span>" +
             '<span class="row-value" style="color:' + color + '">' +
               pct(r.remaining) +
@@ -916,11 +877,14 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     oc.rows.forEach(function (r) {
       var key = "oc-" + r.window;
       var color = tone(r.remaining);
+      var soon = isSoon(r.remaining, r.resets_at, windowInfo(r.window));
       html +=
         '<div class="row">' +
           '<span class="row-label">' + esc(r.window) +
             '<span class="row-sub">reset ' + esc(whenShort(r.resets_at)) + "</span>" +
-            '<span class="row-sub">faltan ' + esc(untilReset(r.resets_at)) + "</span>" +
+            '<span class="row-sub' + (soon ? " soon" : "") + '">' +
+              (soon ? '<span class="nudge-mark" aria-hidden="true">●</span>usá la cuota · ' : "") +
+              "faltan " + esc(untilReset(r.resets_at)) + "</span>" +
           "</span>" +
           '<span class="row-value" style="color:' + color + '">' +
             pct(r.remaining) +
@@ -967,6 +931,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     var sub = $("subline");
     var foot = $("foot");
     var btn = $("refresh");
+    var nudge = $("head-nudge");
 
     var cxErr = s.codex_error;
     var agErr = s.antigravity_error;
@@ -998,6 +963,15 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
 
     foot.textContent = (isRefreshing ? "actualizando…" : "actualización manual") +
       " · snapshot de " + when(s.updated_at);
+
+    var soon = soonSources(s);
+    if (soon.length) {
+      nudge.hidden = false;
+      nudge.textContent = "cuota por vencer";
+      nudge.title = "usá la cuota antes del reset: " + soon.join(", ");
+    } else {
+      nudge.hidden = true;
+    }
 
     btn.disabled = isRefreshing;
     btn.textContent = isRefreshing ? "actualizando…" : "actualizar";

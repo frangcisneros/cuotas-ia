@@ -30,17 +30,22 @@ al repo hardcodeado.
 
 ## Qué muestra
 
-- **Codex** — % restante de la ventana, fecha y tiempo hasta el reset, plan, tokens por día y el
+- **Codex** — % restante de la ventana, fecha y tiempo hasta el reset, plan y el
   crédito de reset disponible si lo hay.
 - **Antigravity** — Gemini y Claude/GPT, ventana semanal y de 5 h, con fecha y tiempo
   hasta cada reset.
 - **OpenCode Go** — ventanas de 5 h, semanal y mensual, con la cuenta conectada.
 
+Cuando una ventana **semanal o mensual** entra en su último 20 % y todavía queda
+al menos 25 % de cuota, el panel la marca en ámbar con `usá la cuota` y muestra
+un aviso `cuota por vencer` en la cabecera. Las ventanas de 5 h no se marcan:
+resetean demasiado seguido.
+
 ## Cómo obtiene los datos
 
 | Fuente | Cómo | Gasta cuota |
 |---|---|---|
-| Codex | `codex app-server` por stdio → `account/rateLimits/read` y `account/usage/read` | no |
+| Codex | `codex app-server` por stdio → `account/rateLimits/read` | no |
 | Antigravity | `agy --print "/quota"` → TSV de 4 filas | no |
 | OpenCode Go | `GET opencode.ai/zen/go/v1/usage` con la credencial de OpenCode Console | no |
 
@@ -60,11 +65,11 @@ snapshot en memoria, así que la navegación responde en milisegundos. No hay
 lecturas automáticas periódicas.
 
 Si una lectura falla, el panel conserva el último dato de esa fuente y avisa que no
-se pudo actualizar. La otra fuente sigue mostrándose.
+se pudo actualizar. Las demás fuentes siguen mostrándose.
 
 ## Archivos
 
-- `server.py` — server HTTP + los dos fetchers. Solo stdlib.
+- `server.py` — server HTTP + los tres fetchers. Solo stdlib.
 - `panel.html` — la interfaz.
 - `assets/*.woff2` — JetBrains Mono, servida desde disco.
 - `start.bat` — levanta y abre la pestaña.
