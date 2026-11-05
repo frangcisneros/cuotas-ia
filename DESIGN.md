@@ -1,6 +1,6 @@
 ---
 name: Cuotas IA
-description: Panel de una sola mirada con la cuota restante de Codex y Antigravity en gramática de terminal.
+description: Panel de una sola mirada con la cuota restante de Codex, Antigravity y OpenCode Go en gramática de terminal.
 colors:
   bg: "#0c0e0d"
   surface: "#101312"
@@ -99,9 +99,9 @@ components:
 
 **Creative North Star: "La Lectura de Reojo"**
 
-El panel existe para abrirse, leerse y cerrarse: cuánta cuota resta de Codex y de Antigravity, la fecha y el tiempo hasta cada reset, y nada más. Responde en la gramática de una terminal —fondo plano, tipografía monoespaciada, reglas de 1 px— y no en la de un dashboard. Rechaza explícitamente la grilla de tarjetas iguales con número grande y etiqueta chica que esta categoría entrega por defecto.
+El panel existe para abrirse, leerse y cerrarse: cuánta cuota resta de Codex, de Antigravity y de OpenCode Go, la fecha y el tiempo hasta cada reset, y nada más. Responde en la gramática de una terminal —fondo plano, tipografía monoespaciada, reglas de 1 px— y no en la de un dashboard. Rechaza explícitamente la grilla de tarjetas iguales con número grande y etiqueta chica que esta categoría entrega por defecto.
 
-La densidad es alta sin ruido: las dos cuotas entran en dos columnas (`1.45fr / 1fr`) sin scroll a 1440×800 y 500×800; la tabla de uso diario sigue debajo y puede requerir scroll. La jerarquía la marca el tamaño tipográfico y el color semántico, no las cajas. El color solo aparece donde hay dato: verde, ámbar o rojo según el porcentaje restante; el resto de la pantalla es carbón y gris.
+La densidad es alta sin ruido: las cuotas entran en dos columnas (`1.45fr / 1fr`) sin scroll a 1440×800 y 500×800; Codex y OpenCode Go comparten la columna izquierda y Antigravity ocupa la derecha. La tabla de uso diario sigue debajo y puede requerir scroll. La jerarquía la marca el tamaño tipográfico y el color semántico, no las cajas. El color solo aparece donde hay dato: verde, ámbar o rojo según el porcentaje restante; el resto de la pantalla es carbón y gris.
 
 La única animación con intención es el llenado de cada barra (850 ms, ease-out exponencial, arrancando desde el último valor pintado —nunca desde cero—) más el caret de la status line. Todo lo demás se mueve solo para confirmar estado: hover de fila, transición del botón, pulso del indicador busy.
 
@@ -112,7 +112,7 @@ La única animación con intención es el llenado de cada barra (850 ms, ease-ou
 - Color solo en dato, codificado por semáforo: ≥60 % verde, 30–59 % ámbar, <30 % rojo.
 - Separación por reglas de 1 px; la profundidad es un cambio de tono de fondo, nunca una sombra.
 - Una sola cifra display por pantalla (el % restante de Codex).
-- Las dos cuotas se leen lado a lado; el layout se apila recién a 460 px.
+- Las cuotas se leen lado a lado; el layout se apila recién a 460 px.
 - Foco visible siempre: anillo verde de 2 px con offset de 3 px.
 
 ## Colors
@@ -157,7 +157,7 @@ La paleta es carbón neutro para todo lo que no es dato, y un semáforo de tres 
 
 - **Display** (700, `clamp(3rem, 7.5vw, 5.2rem)`, lh 0.86, ls −0.045em): el % restante de Codex con su sufijo `% restante` en 0.3em regular. Pieza única de la pantalla.
 - **Title** (700, `clamp(1.7rem, 4vw, 2.3rem)`, lh 1.05, ls −0.04em): `Cuotas IA` en la cabecera.
-- **Section** (700, 14 px, ls 0.14em, `lowercase`): `codex`, `antigravity`, `uso diario`; cada uno cierra con una regla de 1 px que llena el sobrante.
+- **Section** (700, 14 px, ls 0.14em, `lowercase`): `codex`, `opencode go`, `antigravity`, `uso diario`; cada uno cierra con una regla de 1 px que llena el sobrante.
 - **Body** (400, 15 px, lh 1.5, `tabular-nums`): texto corrido y cifras; baja a 14 px bajo 520 px.
 - **Label** (400, 11.5–13 px): `head-meta`, `row-sub`, `meter-scale`, `dt` de datos de cuenta, encabezados de tabla (11.5 px, ls 0.06em) y captions (12 px).
 
@@ -169,11 +169,11 @@ La paleta es carbón neutro para todo lo que no es dato, y un semáforo de tres 
 
 Marco de `max-width: 1180px` centrado con padding `34px 28px 26px`. La cabecera es un flex (`h1` + meta con dot + botón) separada por regla `line-strong`; la status line tipo prompt ocupa el ancho de las dos columnas entre las cuotas y la tabla de uso diario, separada por otra regla `line-strong`.
 
-El cuerpo es una grilla de dos columnas `1.45fr / 1fr` con `gap: 0 30px`: Codex a la izquierda (lectura grande + meter + datos de cuenta), Antigravity a la derecha (filas con barra por modelo/ventana). La status line y la sección `uso diario` ocupan `grid-column: 1 / -1`; la tabla lleva `margin-top: 32px` y regla superior propia.
+El cuerpo es una grilla de dos columnas `1.45fr / 1fr` con `gap: 0 30px`: la columna izquierda apila Codex (lectura grande + meter + datos de cuenta) y OpenCode Go (filas con barra para 5 h, semanal y mensual); Antigravity ocupa la derecha (filas con barra por modelo/ventana). La status line y la sección `uso diario` ocupan `grid-column: 1 / -1`; la tabla lleva `margin-top: 32px` y regla superior propia.
 
 Ritmo de espaciado: 22 px entre grupos internos, 26 px entre secciones apiladas, 16 px bajo la cabecera, 11 px de padding por fila de datos.
 
-Breakpoints observados: 820 px (padding del marco), 640 px (gap de grilla a 22 px), 520 px (tipografía compacta: body 14 px, figure 2.7rem, meter 11 px, se colapsa la descripción de crédito), **460 px (apilado a una columna con gap 26 px** — es el punto donde las dos cuotas dejan de leerse lado a lado y por eso está casi pegado al mínimo soportado de 500 px).
+Breakpoints observados: 820 px (padding del marco), 640 px (gap de grilla a 22 px), 520 px (tipografía compacta: body 14 px, figure 2.7rem, meter 11 px, se colapsa la descripción de crédito), **460 px (apilado a una columna con gap 26 px** — es el punto donde las cuotas dejan de leerse lado a lado y por eso está casi pegado al mínimo soportado de 500 px).
 
 ## Elevation & Depth
 
@@ -217,7 +217,7 @@ Bordes: siempre `1px solid`, en `line` para repetirse y en `line-strong` para ma
 - **Fill:** relleno sólido en el color del semáforo, animado con `transform: scaleX` desde el último valor conocido —`transform-origin: left center`, transición `transform .85s cubic-bezier(.16,1,.3,1)`; **nunca se anima `width`**.
 - **Escala:** `0 · 50 · 100` debajo, 11.5 px en `text-dim`.
 
-### Quota Rows (Antigravity)
+### Quota Rows (Antigravity y OpenCode Go)
 
 - **Shape:** grilla `1fr auto` con padding `11px 0` y regla inferior `line`; la barra ocupa `grid-column: 1 / -1`.
 - **Value:** 15 px bold alineado a la derecha, coloreado por el semáforo.
@@ -238,7 +238,7 @@ Bordes: siempre `1px solid`, en `line` para repetirse y en `line-strong` para ma
 
 ### Status Line (signature)
 
-- **Shape:** bajo las dos cuotas y antes de uso diario, a ancho completo, flex con gap 18 px, 12.5 px y regla superior `line-strong`.
+- **Shape:** bajo las cuotas y antes de uso diario, a ancho completo, flex con gap 18 px, 12.5 px y regla superior `line-strong`.
 - **Anatomía:** prompt `francisco@desktop` en `ok` + `:` + ruta `~/cuotas-ia` en `path-blue` + `$` + comando en `text` + caret de 8×15 px en `ok` parpadeando con `steps(1,end)` cada 1.06 s.
 
 ### Shared Fill Behavior
@@ -253,7 +253,7 @@ Las tres familias de barras (meter de Codex, tracks de uso diario, bars de Antig
 - **Do** separar secciones con reglas de 1 px (`line` para repetirse, `line-strong` para cabecera y pie).
 - **Do** animar el llenado de barras con `transform: scaleX` y `transition: transform .85s cubic-bezier(.16,1,.3,1)`, persistiendo el valor previo en `data-k`/`localStorage`.
 - **Do** mantener JetBrains Mono como única familia, `font-variant-numeric: tabular-nums` en el body y `es-AR` en todos los formatos numéricos y de fecha.
-- **Do** conservar las dos cuotas lado a lado hasta 460 px, con la tabla de uso diario a ancho completo debajo.
+- **Do** conservar las cuotas lado a lado hasta 460 px, con la tabla de uso diario a ancho completo debajo.
 - **Do** respetar `prefers-reduced-motion`: toda animación colapsa a 0.001 ms.
 
 ### Don't:

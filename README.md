@@ -1,8 +1,8 @@
 # Cuotas IA
 
-Panel local en `http://127.0.0.1:8765/` con la cuota de IA que queda en Codex y en
-Antigravity. Reconstrucción del panel que se perdió con la reinstalación de Windows
-del 26/09/2026.
+Panel local en `http://127.0.0.1:8765/` con la cuota de IA que queda en Codex,
+Antigravity y OpenCode Go. Reconstrucción del panel que se perdió con la
+reinstalación de Windows del 26/09/2026.
 
 ## Correr
 
@@ -34,6 +34,7 @@ al repo hardcodeado.
   crédito de reset disponible si lo hay.
 - **Antigravity** — Gemini y Claude/GPT, ventana semanal y de 5 h, con fecha y tiempo
   hasta cada reset.
+- **OpenCode Go** — ventanas de 5 h, semanal y mensual, con la cuenta conectada.
 
 ## Cómo obtiene los datos
 
@@ -41,15 +42,22 @@ al repo hardcodeado.
 |---|---|---|
 | Codex | `codex app-server` por stdio → `account/rateLimits/read` y `account/usage/read` | no |
 | Antigravity | `agy --print "/quota"` → TSV de 4 filas | no |
+| OpenCode Go | `GET opencode.ai/zen/go/v1/usage` con la credencial de OpenCode Console | no |
 
-Ninguna de las dos fuentes corre prompts ni escribe nada. No hay llamadas a BigQuery.
+Ninguna de las tres fuentes corre prompts ni escribe nada. No hay llamadas a BigQuery.
+
+La credencial de OpenCode Go se lee de la base local de OpenCode
+(`~/.local/share/opencode/opencode.db`, tabla `credential`), la misma que guarda
+`/connect`. Si el panel dice que la credencial fue rechazada, hay que volver a
+conectar OpenCode Go.
 
 ## Por qué hay cache
 
-`agy` tarda ~22 s y el app-server de Codex ~10 s. Las fuentes se consultan bajo demanda
-mediante el botón `actualizar` (o en la primera carga si aún no hay datos) y el HTTP sirve
-el snapshot en memoria, así que la navegación responde en milisegundos. No hay lecturas
-automáticas periódicas.
+`agy` tarda ~22 s y el app-server de Codex ~10 s; OpenCode Go responde en menos
+de un segundo. Las fuentes se consultan bajo demanda mediante el botón
+`actualizar` (o en la primera carga si aún no hay datos) y el HTTP sirve el
+snapshot en memoria, así que la navegación responde en milisegundos. No hay
+lecturas automáticas periódicas.
 
 Si una lectura falla, el panel conserva el último dato de esa fuente y avisa que no
 se pudo actualizar. La otra fuente sigue mostrándose.

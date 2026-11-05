@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
-"""Cuotas IA — panel local de cuota de Codex y Antigravity.
+"""Cuotas IA — panel local de cuota de Codex, Antigravity y OpenCode Go.
 
-Dos fuentes, ninguna gasta cuota:
+Tres fuentes, ninguna gasta cuota:
 
   Codex         codex app-server (stdio, JSON-RPC)
                 -> account/rateLimits/read  -> usedPercent, ventana, resetsAt, plan
                 -> account/usage/read       -> buckets diarios de tokens
   Antigravity   agy --print "/quota"        -> TSV de 4 filas (semanal y 5 h)
+  OpenCode Go   GET opencode.ai/zen/go/v1/usage -> rolling (5 h), weekly, monthly
 
-Ambas tardan (agy ~22 s, app-server ~10 s). Se consultan bajo demanda
+La credencial de OpenCode Go se lee de la base local de OpenCode
+(credential/integration_id = 'opencode'), la misma que guarda /connect.
+
+Todas tardan (agy ~22 s, app-server ~10 s). Se consultan bajo demanda
 (actualización manual). El HTTP solo sirve el snapshot en memoria.
 
     python server.py            # 127.0.0.1:8765
@@ -18,10 +22,13 @@ Ambas tardan (agy ~22 s, app-server ~10 s). Se consultan bajo demanda
 import glob
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HOST = "127.0.0.1"
@@ -31,6 +38,9 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 NO_WINDOW = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
 
 AGY = os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe")
+OPENCODE_DB = os.path.expandvars(r"%USERPROFILE%\.local\share\opencode\opencode.db")
+OPENCODE_USAGE_URL = "https://opencode.ai/zen/go/v1/usage"
+USER_AGENT = "cuotas-ia/1.0"
 
 # El binario de Codex vive en un directorio con hash que cambia con cada update,
 # así que se resuelve por patrón, con el plugin host como respaldo.
@@ -204,12 +214,94 @@ def antigravity_quota():
 
 
 # --------------------------------------------------------------------------
+# OpenCode Go: endpoint de uso (misma credencial que /connect)
+# --------------------------------------------------------------------------
+
+def _opencode_credential():
+    """Token activo de OpenCode Console y sus metadatos, desde la base local."""
+    if not os.path.exists(OPENCODE_DB):
+        raise RuntimeError("no se encontró la base de OpenCode")
+
+    uri = "file:%s?mode=ro" % OPENCODE_DB.replace("\\", "/")
+    con = sqlite3.connect(uri, uri=True, timeout=5)
+    try:
+        row = con.execute(
+            "select value from credential "
+            "where integration_id = 'opencode' and active = 1 "
+            "order by time_updated desc limit 1"
+        ).fetchone()
+    finally:
+        con.close()
+
+    if not row:
+        raise RuntimeError("no hay credencial de OpenCode Console")
+    try:
+        value = json.loads(row[0])
+    except ValueError:
+        raise RuntimeError("la credencial de OpenCode no es JSON válido")
+
+    token = value.get("access") or value.get("key")
+    if not token:
+        raise RuntimeError("la credencial de OpenCode no tiene token")
+    return token, (value.get("metadata") or {})
+
+
+def opencode_quota():
+    token, meta = _opencode_credential()
+    req = urllib.request.Request(
+        OPENCODE_USAGE_URL,
+        headers={
+            "Authorization": "Bearer " + token,
+            # Cloudflare rechaza el User-Agent por defecto de urllib con 403/1010
+            "User-Agent": USER_AGENT,
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=FETCH_TIMEOUT) as resp:
+            body = json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403):
+            raise RuntimeError("OpenCode Go rechazó la credencial")
+        raise RuntimeError("OpenCode Go respondió HTTP %s" % exc.code)
+
+    usage = body.get("usage") or {}
+    rows = []
+    for key, label in (("rolling", "5 horas"), ("weekly", "semanal"),
+                       ("monthly", "mensual")):
+        entry = usage.get(key) or {}
+        percent = entry.get("percent")
+        if percent is None:
+            continue
+        try:
+            used = max(0.0, min(100.0, float(percent)))
+        except (TypeError, ValueError):
+            continue
+        rows.append({
+            "group": "OpenCode Go",
+            "window": label,
+            "remaining": int(round(100 - used)),
+            "resets_at": entry.get("resetsAt"),
+        })
+
+    if not rows:
+        raise RuntimeError("la API no devolvió ventanas de cuota")
+
+    return {
+        "rows": rows,
+        "account": meta.get("email"),
+        "org": meta.get("orgName"),
+    }
+
+
+# --------------------------------------------------------------------------
 # Snapshot en background
 # --------------------------------------------------------------------------
 
 STATE = {
     "codex": None, "codex_error": None,
     "antigravity": None, "antigravity_error": None,
+    "opencode": None, "opencode_error": None,
     "updated_at": None, "refreshing": False,
 }
 _LOCK = threading.Lock()
@@ -235,6 +327,7 @@ def refresh():
         threads = [
             threading.Thread(target=_run, args=("codex", codex_quota), daemon=True),
             threading.Thread(target=_run, args=("antigravity", antigravity_quota), daemon=True),
+            threading.Thread(target=_run, args=("opencode", opencode_quota), daemon=True),
         ]
         for t in threads:
             t.start()
@@ -333,6 +426,7 @@ def main():
     print("Cuotas IA -> http://%s:%d/" % (HOST, PORT))
     print("  codex.exe  %s" % (find_codex() or "NO ENCONTRADO"))
     print("  agy.exe    %s" % (AGY if os.path.exists(AGY) else "NO ENCONTRADO"))
+    print("  opencode   %s" % (OPENCODE_DB if os.path.exists(OPENCODE_DB) else "NO ENCONTRADO"))
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
