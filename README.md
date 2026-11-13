@@ -25,8 +25,11 @@ Al iniciar sesión de Windows el server ya está corriendo, sin ventana: hay un
 (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup`) que lo levanta con
 `py -3 server.py` y ventana oculta. No abre el browser.
 
-Si movés el repo o cambiás de máquina hay que rehacerlo: el `.vbs` tiene el path
-al repo hardcodeado.
+El `.vbs` tiene el path al repo hardcodeado, así que si movés el repo, cambiás de
+máquina o reinstalás Windows, doble clic en `autostart.bat`: lo vuelve a escribir
+con el path actual.
+
+Necesita Python 3 en el PATH (`py -3`).
 
 ## Qué muestra
 
@@ -74,3 +77,4 @@ se pudo actualizar. Las demás fuentes siguen mostrándose.
 - `assets/*.woff2` — JetBrains Mono, servida desde disco.
 - `start.bat` — levanta y abre la pestaña.
 - `toggle.bat` — prende el server en segundo plano o lo apaga si ya está corriendo.
+- `autostart.bat` — escribe el `.vbs` de la carpeta Startup (arranque al iniciar sesión).
