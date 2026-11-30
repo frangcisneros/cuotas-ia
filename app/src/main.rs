@@ -35,11 +35,9 @@ const CATALOG: [Meta; 7] = [
 
 const W: f32 = 310.0;
 const POP_H: f32 = 296.0;
-/// Franja reservada a la izquierda de la bandeja: ahí vive el widget de música
-/// (Windows lo dibuja desde una ventana de FluentFlyout que ocupa toda la taskbar,
-/// así que no hay rect que consultar). La tira no puede entrar en esta franja.
-const RESERVA_BANDEJA: i32 = 400;
 const AIRE: i32 = 6;
+/// Borde izquierdo del widget de música, medido leyendo la taskbar. 0 = sin medir.
+static BOUNDARY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 // palette de DESIGN.md
 const C_TEXT: Color32 = Color32::from_rgb(0xd9, 0xdf, 0xdb);
@@ -296,6 +294,9 @@ struct Config {
     /// posición de la tira respecto del borde izquierdo de la bandeja
     #[serde(default)]
     dx: Option<i32>,
+    /// quedó pegada al widget: sigue su borde aunque cambie el ancho
+    #[serde(default)]
+    hug: bool,
 }
 
 fn config_path() -> Option<std::path::PathBuf> {
@@ -305,16 +306,16 @@ fn config_path() -> Option<std::path::PathBuf> {
     Some(dir.join("config.json"))
 }
 
-fn load_config() -> (Vec<String>, Option<i32>) {
+fn load_config() -> (Vec<String>, Option<i32>, bool) {
     let fallback = || vec!["oc-month".to_string(), "ag-gew".to_string()];
     let Some(path) = config_path() else {
-        return (fallback(), None);
+        return (fallback(), None, false);
     };
     let Ok(text) = std::fs::read_to_string(path) else {
-        return (fallback(), None);
+        return (fallback(), None, false);
     };
     let Ok(cfg) = serde_json::from_str::<Config>(&text) else {
-        return (fallback(), None);
+        return (fallback(), None, false);
     };
     let slots: Vec<String> = cfg
         .slots
@@ -323,12 +324,12 @@ fn load_config() -> (Vec<String>, Option<i32>) {
         .take(2)
         .collect();
     let slots = if slots.is_empty() { fallback() } else { slots };
-    (slots, cfg.dx)
+    (slots, cfg.dx, cfg.hug)
 }
 
-fn save_config(slots: &[String], dx: Option<i32>) {
+fn save_config(slots: &[String], dx: Option<i32>, hug: bool) {
     let Some(path) = config_path() else { return };
-    let cfg = Config { slots: slots.to_vec(), dx };
+    let cfg = Config { slots: slots.to_vec(), dx, hug };
     if let Ok(text) = serde_json::to_string_pretty(&cfg) {
         let _ = std::fs::write(path, text);
     }
@@ -443,6 +444,82 @@ mod win {
         (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
     }
 
+    pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+        rect_of(hwnd as HWND)
+    }
+
+    /// El widget de música no tiene ventana propia (lo pinta FluentFlyout sobre toda
+    /// la taskbar), así que se mide leyendo una fila de píxeles: el borde izquierdo
+    /// del contenido que no es fondo, a la derecha de nuestra tira.
+    pub fn widget_left(tray_left: i32, y: i32, from: i32) -> Option<i32> {
+        use std::collections::HashMap;
+        use windows_sys::Win32::Graphics::Gdi::*;
+
+        let start = from.max(900);
+        let width = tray_left - 2 - start;
+        if width < 20 {
+            return None;
+        }
+        unsafe {
+            let screen = GetDC(std::ptr::null_mut());
+            if screen.is_null() {
+                return None;
+            }
+            let mem = CreateCompatibleDC(screen);
+            let bmp = CreateCompatibleBitmap(screen, width, 1);
+            let old = SelectObject(mem, bmp);
+            let copied = BitBlt(mem, 0, 0, width, 1, screen, start, y, SRCCOPY | CAPTUREBLT);
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = width;
+            info.bmiHeader.biHeight = -1;
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            let mut buf = vec![0u8; (width * 4) as usize];
+            let lines = GetDIBits(
+                mem,
+                bmp,
+                0,
+                1,
+                buf.as_mut_ptr() as *mut _,
+                &mut info,
+                DIB_RGB_COLORS,
+            );
+            SelectObject(mem, old);
+            DeleteObject(bmp);
+            DeleteDC(mem);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            if copied == 0 || lines == 0 {
+                return None;
+            }
+
+            // el color más repetido de la fila es el fondo de la taskbar
+            let mut counts: HashMap<u32, u32> = HashMap::new();
+            for i in 0..width as usize {
+                let c = u32::from_le_bytes([buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], 0]);
+                *counts.entry(c).or_insert(0) += 1;
+            }
+            let (bg, _) = counts.into_iter().max_by_key(|(_, n)| *n)?;
+            let (b0, g0, r0) = (
+                (bg & 0xff) as i32,
+                ((bg >> 8) & 0xff) as i32,
+                ((bg >> 16) & 0xff) as i32,
+            );
+            for i in 0..width as usize {
+                let (b, g, r) = (
+                    buf[i * 4] as i32,
+                    buf[i * 4 + 1] as i32,
+                    buf[i * 4 + 2] as i32,
+                );
+                if (b - b0).abs() + (g - g0).abs() + (r - r0).abs() > 14 {
+                    return Some(start + i as i32);
+                }
+            }
+            None
+        }
+    }
+
     pub fn client_size(hwnd: isize) -> Option<(i32, i32)> {
         let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         (unsafe { GetClientRect(hwnd as HWND, &mut r) } != 0).then_some((r.right, r.bottom))
@@ -469,6 +546,7 @@ struct App {
     slots: Vec<String>,
     values: [Option<Value>; 7],
     dx: Option<i32>,
+    hug: bool,
     drag: Option<(i32, i32)>,
     dragging: bool,
     open: bool,
@@ -491,7 +569,7 @@ impl App {
         install_fonts(&cc.egui_ctx);
         cc.egui_ctx.set_visuals(egui::Visuals::dark());
 
-        let (slots, dx) = load_config();
+        let (slots, dx, hug) = load_config();
         let (tx, rx) = channel();
 
         let force_oc = Arc::new(AtomicBool::new(true));
@@ -512,6 +590,7 @@ impl App {
             slots,
             values: [None; 7],
             dx,
+            hug,
             drag: None,
             dragging: false,
             open: false,
@@ -545,7 +624,7 @@ impl App {
         }
         self.agy_on
             .store(self.slots.iter().any(|s| s.starts_with("ag-")), Ordering::Relaxed);
-        save_config(&self.slots, self.dx);
+        save_config(&self.slots, self.dx, self.hug);
         self.placed = None;
     }
 
@@ -596,11 +675,17 @@ impl App {
             let w = inner_w + self.frame_w;
             let h = inner_h + self.frame_h;
             // la tira va justo a la izquierda de la bandeja; si no entra, al borde
-            // techo duro: nunca a la derecha de la franja reservada
-            let limit = (left - RESERVA_BANDEJA - w - AIRE).clamp(0, (right - w).max(0));
-            let x = match self.dx {
-                Some(dx) => (left + dx).clamp(0, limit),
-                None => limit,
+            // techo duro: nunca a la derecha del borde medido del widget
+            let measured = BOUNDARY.load(Ordering::Relaxed);
+            let boundary = if measured > 0 { measured } else { left };
+            let limit = (boundary - w - AIRE).clamp(0, (right - w).max(0));
+            let x = if self.hug {
+                limit
+            } else {
+                match self.dx {
+                    Some(dx) => (left + dx).clamp(0, limit),
+                    None => limit,
+                }
             };
             let target = (x, bottom - h, w, h);
             if self.placed != Some(target) {
@@ -664,7 +749,7 @@ impl eframe::App for App {
             self.dragging = false;
             self.drag = None;
             self.placed = None;
-            save_config(&self.slots, self.dx);
+            save_config(&self.slots, self.dx, self.hug);
         }
 
         // cerrar al dejar de apuntar al panel
@@ -712,8 +797,11 @@ impl App {
                 (self.drag, win::cursor_pos(), win::tray_rect(), self.placed)
             {
                 let (_, y, w, h) = placed;
-                let limit = (left - RESERVA_BANDEJA - w - AIRE).clamp(0, (right - w).max(0));
+                let measured = BOUNDARY.load(Ordering::Relaxed);
+                let boundary = if measured > 0 { measured } else { left };
+                let limit = (boundary - w - AIRE).clamp(0, (right - w).max(0));
                 let x = (win_x + (cx - start_cx)).clamp(0, limit);
+                self.hug = false;
                 if let Some(hwnd) = self.hwnd {
                     win::place(hwnd, x, y, w, h);
                     self.placed = Some((x, y, w, h));
@@ -724,8 +812,17 @@ impl App {
         if resp.drag_stopped() {
             self.dragging = false;
             self.drag = None;
+            // si la soltaste contra el tope, queda pegada al widget
+            if let (Some((left, _t, right, _b)), Some((x, _y, w, _h))) =
+                (win::tray_rect(), self.placed)
+            {
+                let measured = BOUNDARY.load(Ordering::Relaxed);
+                let boundary = if measured > 0 { measured } else { left };
+                let limit = (boundary - w - AIRE).clamp(0, (right - w).max(0));
+                self.hug = x >= limit - 8;
+            }
             self.placed = None;
-            save_config(&self.slots, self.dx);
+            save_config(&self.slots, self.dx, self.hug);
         }
         if resp.clicked() {
             self.open = !self.open;
@@ -1040,14 +1137,33 @@ fn install_fonts(ctx: &egui::Context) {
 static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
 
 fn main() -> eframe::Result<()> {
-    // vigilante de z-order: no toca la UI para no gastar repintados
-    std::thread::spawn(|| loop {
-        let h = HWND.load(Ordering::Relaxed);
-        if h != 0 {
-            win::make_passive(h);
-            win::keep_on_top(h);
+    // vigilante: z-order cada 300 ms y medida del widget cada 1,2 s
+    std::thread::spawn(|| {
+        let mut tick: u32 = 0;
+        loop {
+            let h = HWND.load(Ordering::Relaxed);
+            if h != 0 {
+                win::make_passive(h);
+                win::keep_on_top(h);
+                if tick % 2 == 0 {
+                    if let (Some((left, top, _r, bottom)), Some((wl, _wt, wr, _wb))) =
+                        (win::tray_rect(), win::window_rect(h))
+                    {
+                        let y = top + (bottom - top) / 2;
+                        let found = win::widget_left(left, y, wr + 4);
+                        // un "widget" de más de 600 px es un falso positivo (iconos)
+                        let boundary = found.filter(|x| left - x <= 600).unwrap_or(left);
+                        BOUNDARY.store(boundary, Ordering::Relaxed);
+                        let w = wr - wl;
+                        if wr > boundary - AIRE {
+                            win::place(h, boundary - w - AIRE, _wt, w, _wb - _wt);
+                        }
+                    }
+                }
+            }
+            tick = tick.wrapping_add(1);
+            std::thread::sleep(Duration::from_millis(300));
         }
-        std::thread::sleep(Duration::from_millis(300));
     });
 
     let options = eframe::NativeOptions {

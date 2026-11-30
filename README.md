@@ -13,11 +13,13 @@ reinstalación de Windows del 26/09/2026.
 - **Clic en la tira**: abre el selector con los 7 límites (3 de OpenCode Go, 4 de
   Antigravity). Máximo 2; el resto queda deshabilitado.
 - **Arrastrá la tira** para correrla a lo largo de la taskbar. La posición queda
-  guardada y sobrevive al reinicio. No puede entrar en la franja de 400 px a la
-  izquierda de la bandeja, donde Windows dibuja el widget de música.
+  guardada y sobrevive al reinicio. No se superpone al widget de música: se mide su
+  borde real (leyendo una fila de píxeles de la taskbar) y, si la soltás contra el
+  borde, queda pegada y lo sigue cuando cambia de ancho.
 - Se cierra sola 2 s después de sacar el mouse.
 
-Config: `%APPDATA%\cuotas-ia-bar\config.json` (límites elegidos y posición `dx`).
+Config: `%APPDATA%\cuotas-ia-bar\config.json` (límites elegidos, posición `dx` y
+`hug` cuando quedó pegada al widget).
 Para desinstalarla: borrar el `.vbs` de la carpeta Startup y la carpeta
 `%LOCALAPPDATA%\cuotas-ia-bar\`.
 
