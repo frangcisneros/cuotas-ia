@@ -35,7 +35,7 @@ const CATALOG: [Meta; 7] = [
 
 const W: f32 = 310.0;
 const POP_H: f32 = 296.0;
-const AIRE: i32 = 6;
+const AIRE: i32 = 14;
 /// Borde izquierdo del widget de música, medido leyendo la taskbar. 0 = sin medir.
 static BOUNDARY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
@@ -449,14 +449,17 @@ mod win {
     }
 
     /// El widget de música no tiene ventana propia (lo pinta FluentFlyout sobre toda
-    /// la taskbar), así que se mide leyendo una fila de píxeles: el borde izquierdo
-    /// del contenido que no es fondo, a la derecha de nuestra tira.
-    pub fn widget_left(tray_left: i32, y: i32, from: i32) -> Option<i32> {
+    /// la taskbar), así que se mide leyendo una fila de píxeles. Se camina desde la
+    /// bandeja hacia la izquierda: el borde es el último píxel que no es fondo antes
+    /// de un hueco mayor que BRIDGE. No depende de dónde esté la tira, así que no
+    /// puede realimentarse y correrse sola.
+    pub fn widget_left(tray_left: i32, y: i32, skip: (i32, i32)) -> Option<i32> {
         use std::collections::HashMap;
         use windows_sys::Win32::Graphics::Gdi::*;
 
-        let start = from.max(900);
-        let width = tray_left - 2 - start;
+        const START: i32 = 900; // a la derecha de los íconos fijos
+        const BRIDGE: i32 = 10; // hueco máximo dentro del widget
+        let width = tray_left - 1 - START;
         if width < 20 {
             return None;
         }
@@ -468,7 +471,7 @@ mod win {
             let mem = CreateCompatibleDC(screen);
             let bmp = CreateCompatibleBitmap(screen, width, 1);
             let old = SelectObject(mem, bmp);
-            let copied = BitBlt(mem, 0, 0, width, 1, screen, start, y, SRCCOPY | CAPTUREBLT);
+            let copied = BitBlt(mem, 0, 0, width, 1, screen, START, y, SRCCOPY | CAPTUREBLT);
             let mut info: BITMAPINFO = std::mem::zeroed();
             info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
             info.bmiHeader.biWidth = width;
@@ -506,17 +509,32 @@ mod win {
                 ((bg >> 8) & 0xff) as i32,
                 ((bg >> 16) & 0xff) as i32,
             );
-            for i in 0..width as usize {
+
+            let mut seen = false;
+            let mut gap = 0;
+            let mut last = 0;
+            for i in (0..width as usize).rev() {
+                let x = START + i as i32;
+                if x >= skip.0 && x <= skip.1 {
+                    continue; // nuestra tira: no cuenta ni como fondo ni como widget
+                }
                 let (b, g, r) = (
                     buf[i * 4] as i32,
                     buf[i * 4 + 1] as i32,
                     buf[i * 4 + 2] as i32,
                 );
                 if (b - b0).abs() + (g - g0).abs() + (r - r0).abs() > 14 {
-                    return Some(start + i as i32);
+                    seen = true;
+                    gap = 0;
+                    last = x;
+                } else if seen {
+                    gap += 1;
+                    if gap > BRIDGE {
+                        break;
+                    }
                 }
             }
-            None
+            (seen && tray_left - last <= 600).then_some(last)
         }
     }
 
@@ -1150,7 +1168,7 @@ fn main() -> eframe::Result<()> {
                         (win::tray_rect(), win::window_rect(h))
                     {
                         let y = top + (bottom - top) / 2;
-                        let found = win::widget_left(left, y, wr + 4);
+                        let found = win::widget_left(left, y, (wl - 2, wr + 2));
                         // un "widget" de más de 600 px es un falso positivo (iconos)
                         let boundary = found.filter(|x| left - x <= 600).unwrap_or(left);
                         BOUNDARY.store(boundary, Ordering::Relaxed);
