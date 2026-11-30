@@ -14,8 +14,8 @@ navegador.
 - Cada ícono muestra un límite: **OpenCode en blanco**, **Antigravity con los cuatro
   colores de Google**. La parte gastada queda al 35 % de opacidad, así se lee el
   nivel sin que el ícono se vea cortado.
-- **Clic** en cualquiera abre el selector con los 7 límites (3 de OpenCode Go, 4 de
-  Antigravity). Máximo 2; el resto queda deshabilitado.
+- **Clic** en un ícono abre el selector de ese ícono: elegís cuál de los 5 límites
+  muestra (3 de OpenCode Go, 2 de Antigravity Gemini). Se elige uno solo por ícono.
 - **Clic derecho**: actualizar / salir. El tooltip de cada ícono dice la fuente, el
   % exacto y el tiempo al reset.
 

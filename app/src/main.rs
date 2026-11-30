@@ -28,14 +28,12 @@ struct Meta {
     name: &'static str,
 }
 
-const CATALOG: [Meta; 7] = [
+const CATALOG: [Meta; 5] = [
     Meta { id: "oc-5h", src: Src::Oc, name: "5 horas" },
     Meta { id: "oc-week", src: Src::Oc, name: "semanal" },
     Meta { id: "oc-month", src: Src::Oc, name: "mensual" },
     Meta { id: "ag-gew", src: Src::Agy, name: "gemini · semanal" },
     Meta { id: "ag-ge5", src: Src::Agy, name: "gemini · 5 h" },
-    Meta { id: "ag-cw", src: Src::Agy, name: "claude/gpt · semanal" },
-    Meta { id: "ag-c5", src: Src::Agy, name: "claude/gpt · 5 h" },
 ];
 
 // paleta
@@ -84,11 +82,13 @@ struct Value {
 
 struct App {
     slots: Vec<String>,
-    values: [Option<Value>; 7],
+    values: [Option<Value>; 5],
     updated: Option<SystemTime>,
     error: Option<String>,
     hover: Option<usize>,
     visible: bool,
+    /// qué ícono se está configurando (0 o 1)
+    editing: usize,
 }
 
 static APP: OnceLock<Mutex<App>> = OnceLock::new();
@@ -99,11 +99,12 @@ fn app() -> std::sync::MutexGuard<'static, App> {
     APP.get_or_init(|| {
         Mutex::new(App {
             slots: load_config(),
-            values: [None; 7],
+            values: [None; 5],
             updated: None,
             error: None,
             hover: None,
             visible: false,
+            editing: 0,
         })
     }).lock().unwrap()
 }
@@ -337,17 +338,16 @@ fn load_config() -> Vec<String> {
     let Some(path) = config_path() else { return fallback() };
     let Ok(text) = std::fs::read_to_string(path) else { return fallback() };
     let Ok(cfg) = serde_json::from_str::<Config>(&text) else { return fallback() };
-    let slots: Vec<String> = cfg
+    let mut slots: Vec<String> = cfg
         .slots
         .into_iter()
         .filter(|id| CATALOG.iter().any(|m| m.id == id))
         .take(2)
         .collect();
-    if slots.is_empty() {
-        fallback()
-    } else {
-        slots
+    while slots.len() < 2 {
+        slots.push(fallback()[slots.len()].clone());
     }
+    slots
 }
 
 fn save_config(slots: &[String]) {
@@ -515,8 +515,8 @@ fn source_name(src: Src) -> &'static str {
 // ---------- popover ----------
 
 const W: i32 = 310;
-const H: i32 = 300;
-const ROW_H: i32 = 26;
+const H: i32 = 262;
+const ROW_H: i32 = 28;
 
 fn fonts() -> &'static [isize; 4] {
     static F: OnceLock<[isize; 4]> = OnceLock::new();
@@ -526,11 +526,11 @@ fn fonts() -> &'static [isize; 4] {
             CreateFontW(
                 h, 0, 0, 0, weight, 0, 0, 0,
                 DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32, CLIP_DEFAULT_PRECIS as u32,
-                CLEARTYPE_QUALITY as u32, (DEFAULT_PITCH | FF_MODERN) as u32,
+                ANTIALIASED_QUALITY as u32, (DEFAULT_PITCH | FF_MODERN) as u32,
                 face.as_ptr(),
             ) as isize
         };
-        [make(-13, 400), make(-13, 700), make(-11, 400), make(-10, 400)]
+        [make(-14, 400), make(-14, 700), make(-11, 400), make(-11, 400)]
     })
 }
 
@@ -575,15 +575,16 @@ unsafe fn draw_popover(hwnd: HWND) {
 
     let f = fonts();
     let (f13, f13b, f10) = (f[0], f[1], f[3]);
-    let left = RECT { left: 13, top: 12, right: 200, bottom: 32 };
-    text(hdc, "EN LA BANDEJA", left, DT_LEFT | DT_VCENTER | DT_SINGLELINE, C_TEXT, f13b);
-    let right = RECT { left: W - 90, top: 12, right: W - 13, bottom: 32 };
-    text(hdc, &format!("{} de 2", a.slots.len()), right, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, C_DIMT, f10);
+    text(hdc, "QUÉ MUESTRA ESTE ÍCONO",
+         RECT { left: 13, top: 12, right: W - 60, bottom: 32 },
+         DT_LEFT | DT_VCENTER | DT_SINGLELINE, C_TEXT, f13b);
+    text(hdc, &format!("ícono {}", a.editing + 1),
+         RECT { left: W - 80, top: 12, right: W - 13, bottom: 32 },
+         DT_RIGHT | DT_VCENTER | DT_SINGLELINE, C_DIMT, f10);
     fill(hdc, RECT { left: 0, top: 38, right: W, bottom: 39 }, C_LINE);
 
-    // grupos
     for (gi, src) in [Src::Oc, Src::Agy].iter().enumerate() {
-        let gy = if gi == 0 { 44 } else { 142 };
+        let gy = if gi == 0 { 44 } else { 146 };
         text(hdc, if *src == Src::Oc { "oc" } else { "agy" },
              RECT { left: 13, top: gy, right: 40, bottom: gy + 16 },
              DT_LEFT | DT_VCENTER | DT_SINGLELINE, if *src == Src::Oc { C_OC } else { C_AG }, f10);
@@ -594,9 +595,8 @@ unsafe fn draw_popover(hwnd: HWND) {
 
     for (i, r) in rows_layout() {
         let m = &CATALOG[i];
-        let on = a.slots.iter().any(|s| s == m.id);
-        let full = !on && a.slots.len() >= 2;
-        if a.hover == Some(i) && !full {
+        let on = a.slots.get(a.editing).map(|s| s == m.id).unwrap_or(false);
+        if a.hover == Some(i) {
             let rr = RECT { left: r.left + 6, top: r.top + 3, right: r.right - 6, bottom: r.bottom - 3 };
             let brush = CreateSolidBrush(C_HOVER);
             let pen = CreatePen(PS_NULL, 0, 0);
@@ -608,49 +608,51 @@ unsafe fn draw_popover(hwnd: HWND) {
             DeleteObject(brush);
             DeleteObject(pen);
         }
-        // checkbox
-        let bx = r.left + 12;
-        let by = (r.top + r.bottom) / 2 - 6;
-        let pen = CreatePen(PS_SOLID, 1, if on { C_OKT } else if full { C_LINE } else { rgb(0x4a, 0x50, 0x55) });
-        let inside = CreateSolidBrush(if on { C_OKT } else { rgb(0x0f, 0x12, 0x11) });
+        // radio
+        let bx = r.left + 13;
+        let by = (r.top + r.bottom) / 2;
+        let pen = CreatePen(PS_SOLID, 1, if on { C_OKT } else { rgb(0x4a, 0x50, 0x55) });
+        let inside = CreateSolidBrush(rgb(0x0f, 0x12, 0x11));
         let ob = SelectObject(hdc, inside);
         let op = SelectObject(hdc, pen);
-        RoundRect(hdc, bx, by, bx + 13, by + 13, 6, 6);
+        Ellipse(hdc, bx - 6, by - 6, bx + 6, by + 6);
         SelectObject(hdc, ob);
         SelectObject(hdc, op);
         DeleteObject(pen);
         DeleteObject(inside);
         if on {
-            let pen = CreatePen(PS_SOLID, 2, C_BG);
+            let dot = CreateSolidBrush(C_OKT);
+            let ob = SelectObject(hdc, dot);
+            let pen = CreatePen(PS_NULL, 0, 0);
             let op = SelectObject(hdc, pen);
-            MoveToEx(hdc, bx + 3, by + 6, std::ptr::null_mut());
-            LineTo(hdc, bx + 5, by + 9);
-            LineTo(hdc, bx + 10, by + 4);
+            Ellipse(hdc, bx - 3, by - 3, bx + 3, by + 3);
+            SelectObject(hdc, ob);
             SelectObject(hdc, op);
+            DeleteObject(dot);
             DeleteObject(pen);
         }
-        // textos
-        text(hdc, m.name, RECT { left: r.left + 32, top: r.top, right: r.right - 110, bottom: r.bottom },
-             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, if full { C_DIMT } else { C_TEXT }, f13);
+
+        text(hdc, m.name, RECT { left: r.left + 32, top: r.top, right: r.right - 128, bottom: r.bottom },
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, C_TEXT, f13);
         let v = a.values[i];
         text(hdc, &when(v.and_then(|x| x.reset)),
-             RECT { left: r.right - 108, top: r.top, right: r.right - 46, bottom: r.bottom },
+             RECT { left: r.right - 140, top: r.top, right: r.right - 44, bottom: r.bottom },
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE, rgb(0x6b, 0x74, 0x70), f10);
         text(hdc, &match v { Some(x) => format!("{}%", x.pct), None => "—".to_string() },
-             RECT { left: r.right - 44, top: r.top, right: r.right - 8, bottom: r.bottom },
+             RECT { left: r.right - 42, top: r.top, right: r.right - 8, bottom: r.bottom },
              DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
-             if full { C_DIMT } else { v.map(|x| tone(x.pct)).unwrap_or(C_DIMT) }, f13b);
+             v.map(|x| tone(x.pct)).unwrap_or(C_DIMT), f13b);
     }
 
-    fill(hdc, RECT { left: 0, top: H - 40, right: W, bottom: H - 39 }, C_LINE);
+    fill(hdc, RECT { left: 0, top: H - 34, right: W, bottom: H - 33 }, C_LINE);
     let status = match &a.error {
         Some(e) => e.clone(),
         None => format!("actualizado {}", ago(a.updated)),
     };
-    text(hdc, &status, RECT { left: 13, top: H - 32, right: W - 86, bottom: H - 12 },
+    text(hdc, &status, RECT { left: 13, top: H - 28, right: W - 86, bottom: H - 8 },
          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
          if a.error.is_some() { C_WARN } else { C_DIMT }, f10);
-    let btn = RECT { left: W - 78, top: H - 33, right: W - 12, bottom: H - 11 };
+    let btn = RECT { left: W - 78, top: H - 29, right: W - 12, bottom: H - 7 };
     fill(hdc, btn, C_BTN);
     text(hdc, "actualizar", btn, DT_CENTER | DT_VCENTER | DT_SINGLELINE, C_TEXT, f10);
 
@@ -676,6 +678,7 @@ unsafe fn show_popup(hwnd: HWND, uid: u32) {
     if y < 0 {
         y = r.bottom + 8;
     }
+    app().editing = (uid.saturating_sub(1) as usize).min(1);
     SetWindowPos(hwnd, HWND_TOPMOST, x.max(0), y.max(0), W, H, SWP_SHOWWINDOW | SWP_NOACTIVATE);
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
@@ -695,22 +698,6 @@ fn hit(x: i32, y: i32) -> Option<usize> {
         }
     }
     None
-}
-
-fn toggle_slot(i: usize) {
-    let mut a = app();
-    let id = CATALOG[i].id;
-    if let Some(p) = a.slots.iter().position(|s| s == id) {
-        if a.slots.len() == 1 {
-            return;
-        }
-        a.slots.remove(p);
-    } else if a.slots.len() < 2 {
-        a.slots.push(id.to_string());
-    } else {
-        return;
-    }
-    save_config(&a.slots);
 }
 
 // ---------- ventana ----------
@@ -743,8 +730,17 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             if x >= W - 78 && x <= W - 12 && y >= H - 33 && y <= H - 11 {
                 REFRESH.store(true, Ordering::Relaxed);
             } else if let Some(i) = hit(x, y) {
-                toggle_slot(i);
+                {
+                    let mut a = app();
+                    let e = a.editing;
+                    let id = CATALOG[i].id.to_string();
+                    if let Some(slot) = a.slots.get_mut(e) {
+                        *slot = id;
+                    }
+                    save_config(&a.slots);
+                }
                 tray_update(hwnd);
+                hide_popup(hwnd);
             }
             InvalidateRect(hwnd, std::ptr::null(), 0);
             0
@@ -764,7 +760,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         TRAY_MSG => {
             let ev = (lp & 0xffff) as u32;
             if ev == WM_LBUTTONUP || ev == WM_RBUTTONUP {
-                let uid = 1;
+                let uid = (wp & 0xffff) as u32;
+                let uid = if uid == 0 { 1 } else { uid };
                 if ev == WM_LBUTTONUP {
                     if app().visible {
                         hide_popup(hwnd);
