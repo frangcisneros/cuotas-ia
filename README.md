@@ -4,32 +4,32 @@ Panel local en `http://127.0.0.1:8765/` con la cuota de IA que queda en
 Antigravity y OpenCode Go. Reconstrucción del panel que se perdió con la
 reinstalación de Windows del 26/09/2026.
 
-## App en la barra (Rust)
+## App en la bandeja (Rust)
 
-`app/` es la versión nativa: vive al lado de la bandeja, sin navegador y sin consola.
+`app/` es la versión nativa: dos íconos en el área de notificación, sin ventana ni
+navegador.
 
 - Doble clic en `app\install.bat`: compila, copia el exe a
   `%LOCALAPPDATA%\cuotas-ia-bar\` y lo deja arrancando solo al iniciar sesión.
-- **Clic en la tira**: abre el selector con los 7 límites (3 de OpenCode Go, 4 de
+- Cada ícono muestra un límite: **OpenCode en blanco**, **Antigravity con los cuatro
+  colores de Google**. La parte gastada queda al 35 % de opacidad, así se lee el
+  nivel sin que el ícono se vea cortado.
+- **Clic** en cualquiera abre el selector con los 7 límites (3 de OpenCode Go, 4 de
   Antigravity). Máximo 2; el resto queda deshabilitado.
-- **Arrastrá la tira** para correrla a lo largo de la taskbar. La posición queda
-  guardada y sobrevive al reinicio. No se superpone al widget de música: se mide su
-  borde real (leyendo una fila de píxeles de la taskbar) y, si la soltás contra el
-  borde, queda pegada y lo sigue cuando cambia de ancho.
-- Se cierra sola 2 s después de sacar el mouse.
+- **Clic derecho**: actualizar / salir. El tooltip de cada ícono dice la fuente, el
+  % exacto y el tiempo al reset.
 
-Config: `%APPDATA%\cuotas-ia-bar\config.json` (límites elegidos, posición `dx` y
-`hug` cuando quedó pegada al widget).
+La primera vez Windows manda los íconos nuevos al cajón (`^`): arrastralos a la barra
+una vez y quedan ahí.
+
+Config: `%APPDATA%\cuotas-ia-bar\config.json` (los dos límites elegidos).
 Para desinstalarla: borrar el `.vbs` de la carpeta Startup y la carpeta
 `%LOCALAPPDATA%\cuotas-ia-bar\`.
 
-La tira no se activa nunca (`WS_EX_NOACTIVATE`): no roba el foco, no aparece en
-Alt+Tab y un vigilante la devuelve arriba cada 300 ms cuando la taskbar se le sube.
-
 Refresco: OpenCode Go cada 60 s; Antigravity cada 10 min y **solo si hay un límite
 de Antigravity entre los dos elegidos** (si no, `agy.exe` no se ejecuta nunca).
-Ninguna consulta gasta cuota. En reposo redibuja cada 30 s: ~0 % de CPU y ~75 MB de
-memoria privada.
+Ninguna consulta gasta cuota. En reposo: ~3 MB privados, ~15 MB de working set, 0 %
+de CPU y un exe de 2,4 MB.
 
 ```
 cd app

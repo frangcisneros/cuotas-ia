@@ -1,12 +1,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::Arc;
+use std::mem::zeroed;
+use std::ptr::null;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use chrono::{DateTime, Local, Utc};
-use egui::{Align2, Color32, FontFamily, FontId, Rect, Rounding, Sense, Stroke};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::*;
+use windows_sys::Win32::UI::Shell::*;
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 // ---------- catálogo ----------
 
@@ -16,50 +21,52 @@ enum Src {
     Agy,
 }
 
+#[derive(Clone, Copy)]
 struct Meta {
     id: &'static str,
     src: Src,
-    short: &'static str,
     name: &'static str,
 }
 
 const CATALOG: [Meta; 7] = [
-    Meta { id: "oc-5h", src: Src::Oc, short: "5h", name: "5 horas" },
-    Meta { id: "oc-week", src: Src::Oc, short: "7d", name: "semanal" },
-    Meta { id: "oc-month", src: Src::Oc, short: "mes", name: "mensual" },
-    Meta { id: "ag-gew", src: Src::Agy, short: "7d", name: "gemini · semanal" },
-    Meta { id: "ag-ge5", src: Src::Agy, short: "5h", name: "gemini · 5 h" },
-    Meta { id: "ag-cw", src: Src::Agy, short: "7d", name: "claude/gpt · semanal" },
-    Meta { id: "ag-c5", src: Src::Agy, short: "5h", name: "claude/gpt · 5 h" },
+    Meta { id: "oc-5h", src: Src::Oc, name: "5 horas" },
+    Meta { id: "oc-week", src: Src::Oc, name: "semanal" },
+    Meta { id: "oc-month", src: Src::Oc, name: "mensual" },
+    Meta { id: "ag-gew", src: Src::Agy, name: "gemini · semanal" },
+    Meta { id: "ag-ge5", src: Src::Agy, name: "gemini · 5 h" },
+    Meta { id: "ag-cw", src: Src::Agy, name: "claude/gpt · semanal" },
+    Meta { id: "ag-c5", src: Src::Agy, name: "claude/gpt · 5 h" },
 ];
 
-const W: f32 = 310.0;
-const POP_H: f32 = 296.0;
-const AIRE: i32 = 14;
-/// Borde izquierdo del widget de música, medido leyendo la taskbar. 0 = sin medir.
-static BOUNDARY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+// paleta
+const WHITE: [f32; 3] = [1.0, 1.0, 1.0];
+const GOOGLE: [[f32; 3]; 4] = [
+    [0x42 as f32 / 255.0, 0x85 as f32 / 255.0, 0xF4 as f32 / 255.0],
+    [0xEA as f32 / 255.0, 0x43 as f32 / 255.0, 0x35 as f32 / 255.0],
+    [0xFB as f32 / 255.0, 0xBC as f32 / 255.0, 0x05 as f32 / 255.0],
+    [0x34 as f32 / 255.0, 0xA8 as f32 / 255.0, 0x53 as f32 / 255.0],
+];
+/// opacidad de la parte gastada (el "tenue" que eligió Francisco)
+const DIM: f32 = 0.35;
 
-// palette de DESIGN.md
-const C_TEXT: Color32 = Color32::from_rgb(0xd9, 0xdf, 0xdb);
-const C_DIM: Color32 = Color32::from_rgb(0x94, 0x9c, 0x97);
-const C_OK: Color32 = Color32::from_rgb(0x5f, 0xd3, 0x9a);
-const C_WARN: Color32 = Color32::from_rgb(0xe3, 0xb3, 0x41);
-const C_BAD: Color32 = Color32::from_rgb(0xf0, 0x71, 0x5c);
-const C_TRACK: Color32 = Color32::from_rgb(0x31, 0x35, 0x3a);
-const C_POP: Color32 = Color32::from_rgb(0x17, 0x19, 0x1b);
-const C_POP_LINE: Color32 = Color32::from_rgb(0x2a, 0x2e, 0x32);
-const C_POP_BORDER: Color32 = Color32::from_rgb(0x34, 0x38, 0x3c);
-
-fn src_color(src: Src) -> Color32 {
-    match src {
-        Src::Oc => C_OK,
-        Src::Agy => Color32::from_rgb(0x79, 0xa9, 0xd4),
-    }
+fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    (r as u32) | ((g as u32) << 8) | ((b as u32) << 16)
 }
+const C_BG: COLORREF = 0x1b1917; // #17191b
+const C_LINE: COLORREF = 0x322e2a; // #2a2e32
+const C_TEXT: COLORREF = 0xdbdfd9; // #d9dfdb
+const C_DIMT: COLORREF = 0x979c94; // #949c97
+const C_OKT: COLORREF = 0x9ad35f; // #5fd39a
+const C_WARN: COLORREF = 0x41b3e3; // #e3b341
+const C_BAD: COLORREF = 0x5c71f0; // #f0715c
+const C_OC: COLORREF = 0x9ad35f;
+const C_AG: COLORREF = 0xd4a979;
+const C_HOVER: COLORREF = 0x232120;
+const C_BTN: COLORREF = 0x2a2622;
 
-fn tone(pct: u8) -> Color32 {
+fn tone(pct: u8) -> COLORREF {
     if pct >= 60 {
-        C_OK
+        C_OKT
     } else if pct >= 30 {
         C_WARN
     } else {
@@ -75,10 +82,30 @@ struct Value {
     reset: Option<i64>,
 }
 
-struct Row {
-    id: &'static str,
-    pct: u8,
-    reset: Option<i64>,
+struct App {
+    slots: Vec<String>,
+    values: [Option<Value>; 7],
+    updated: Option<SystemTime>,
+    error: Option<String>,
+    hover: Option<usize>,
+    visible: bool,
+}
+
+static APP: OnceLock<Mutex<App>> = OnceLock::new();
+static HWND_POPUP: AtomicIsize = AtomicIsize::new(0);
+static REFRESH: AtomicBool = AtomicBool::new(false);
+
+fn app() -> std::sync::MutexGuard<'static, App> {
+    APP.get_or_init(|| {
+        Mutex::new(App {
+            slots: load_config(),
+            values: [None; 7],
+            updated: None,
+            error: None,
+            hover: None,
+            visible: false,
+        })
+    }).lock().unwrap()
 }
 
 enum Msg {
@@ -86,13 +113,14 @@ enum Msg {
     Agy(Result<Vec<Row>, String>),
 }
 
-fn meta(id: &str) -> Option<&'static Meta> {
-    CATALOG.iter().find(|m| m.id == id)
+struct Row {
+    id: &'static str,
+    pct: u8,
+    reset: Option<i64>,
 }
 
 fn epoch(value: &str) -> Option<i64> {
     let d = DateTime::parse_from_rfc3339(value).ok()?;
-    // agy devuelve 1970 cuando la ventana no tiene reset real
     if d.timestamp() <= 86400 {
         return None;
     }
@@ -105,7 +133,7 @@ fn until(reset: Option<i64>) -> String {
     };
     let left = ts - Utc::now().timestamp();
     if left <= 0 {
-        return "reset".to_string();
+        return "ahora".to_string();
     }
     let m = left / 60;
     if m >= 1440 {
@@ -130,20 +158,15 @@ fn ago(at: Option<SystemTime>) -> String {
     let Some(at) = at else {
         return "sin datos".to_string();
     };
-    let secs = SystemTime::now()
-        .duration_since(at)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
-    if secs < 60 {
+    let s = SystemTime::now().duration_since(at).map(|d| d.as_secs()).unwrap_or(0);
+    if s < 60 {
         "recién".to_string()
-    } else if secs < 3600 {
-        format!("hace {} min", secs / 60)
+    } else if s < 3600 {
+        format!("hace {} min", s / 60)
     } else {
-        format!("hace {} h", secs / 3600)
+        format!("hace {} h", s / 3600)
     }
 }
-
-// ---------- fuentes ----------
 
 fn env_dir(var: &str) -> Result<String, String> {
     std::env::var(var).map_err(|_| format!("falta {var}"))
@@ -159,7 +182,6 @@ fn opencode() -> Result<Vec<Row>, String> {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )
     .map_err(|e| format!("db de OpenCode: {e}"))?;
-
     let raw: String = conn
         .query_row(
             "select value from credential where integration_id = 'opencode' and active = 1 \
@@ -168,7 +190,6 @@ fn opencode() -> Result<Vec<Row>, String> {
             |r| r.get(0),
         )
         .map_err(|e| format!("credencial de OpenCode: {e}"))?;
-
     let cred: serde_json::Value =
         serde_json::from_str(&raw).map_err(|e| format!("credencial ilegible: {e}"))?;
     let token = cred
@@ -179,18 +200,15 @@ fn opencode() -> Result<Vec<Row>, String> {
 
     let resp = ureq::get("https://opencode.ai/zen/go/v1/usage")
         .set("Authorization", &format!("Bearer {token}"))
-        .set("User-Agent", "cuotas-ia-bar/0.1")
+        .set("User-Agent", "cuotas-ia/0.2")
         .set("Accept", "application/json")
         .call()
         .map_err(|e| match e {
             ureq::Error::Status(401 | 403, _) => "OpenCode Go rechazó la credencial".to_string(),
             other => format!("OpenCode Go: {other}"),
         })?;
-
     let body: serde_json::Value = serde_json::from_str(
-        &resp
-            .into_string()
-            .map_err(|e| format!("OpenCode Go: {e}"))?,
+        &resp.into_string().map_err(|e| format!("OpenCode Go: {e}"))?,
     )
     .map_err(|e| format!("OpenCode Go devolvió algo inesperado: {e}"))?;
 
@@ -201,14 +219,10 @@ fn opencode() -> Result<Vec<Row>, String> {
         let Some(percent) = entry.get("percent").and_then(|v| v.as_f64()) else {
             continue;
         };
-        let used = percent.clamp(0.0, 100.0);
         rows.push(Row {
             id,
-            pct: (100.0 - used).round() as u8,
-            reset: entry
-                .get("resetsAt")
-                .and_then(|v| v.as_str())
-                .and_then(epoch),
+            pct: (100.0 - percent.clamp(0.0, 100.0)).round() as u8,
+            reset: entry.get("resetsAt").and_then(|v| v.as_str()).and_then(epoch),
         });
     }
     if rows.is_empty() {
@@ -221,19 +235,14 @@ fn antigravity() -> Result<Vec<Row>, String> {
     let exe = format!("{}\\agy\\bin\\agy.exe", env_dir("LOCALAPPDATA")?);
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
     let out = std::process::Command::new(&exe)
         .args(["--print", "/quota"])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("no se pudo correr agy: {e}"))?;
     if !out.status.success() {
-        return Err(format!(
-            "agy salió con {}",
-            out.status.code().unwrap_or(-1)
-        ));
+        return Err(format!("agy salió con {}", out.status.code().unwrap_or(-1)));
     }
-
     let text = String::from_utf8_lossy(&out.stdout);
     let mut rows = Vec::new();
     for line in text.lines() {
@@ -241,9 +250,7 @@ fn antigravity() -> Result<Vec<Row>, String> {
         if f.len() != 4 {
             continue;
         }
-        let group = f[0].trim();
-        let window = f[1].trim();
-        let id = match (group, window.starts_with("Weekly")) {
+        let id = match (f[0].trim(), f[1].trim().starts_with("Weekly")) {
             ("Gemini Models", true) => "ag-gew",
             ("Gemini Models", false) => "ag-ge5",
             ("Claude and GPT models", true) => "ag-cw",
@@ -253,11 +260,7 @@ fn antigravity() -> Result<Vec<Row>, String> {
         let Some(pct) = f[2].trim().trim_end_matches('%').parse::<u8>().ok() else {
             continue;
         };
-        rows.push(Row {
-            id,
-            pct: pct.min(100),
-            reset: epoch(f[3].trim()),
-        });
+        rows.push(Row { id, pct: pct.min(100), reset: epoch(f[3].trim()) });
     }
     if rows.is_empty() {
         return Err("agy no devolvió filas parseables".to_string());
@@ -265,25 +268,54 @@ fn antigravity() -> Result<Vec<Row>, String> {
     Ok(rows)
 }
 
-fn spawn_source<F>(fetch: F, mut send: impl FnMut(Result<Vec<Row>, String>) -> Msg + Send + 'static, tx: Sender<Msg>, force: Arc<AtomicBool>, enabled: Option<Arc<AtomicBool>>, every: Duration)
-where
-    F: Fn() -> Result<Vec<Row>, String> + Send + 'static,
-{
+fn spawn_workers(tx: std::sync::mpsc::Sender<Msg>) {
+    let tx2 = tx.clone();
+    std::thread::spawn(move || loop {
+        let res = opencode();
+        if tx.send(Msg::Oc(res)).is_err() {
+            return;
+        }
+        for _ in 0..60 {
+            std::thread::sleep(Duration::from_secs(1));
+            if REFRESH.load(Ordering::Relaxed) {
+                break;
+            }
+        }
+    });
     std::thread::spawn(move || {
-        let mut last = Instant::now() - every - Duration::from_secs(1);
+        let mut last = Instant::now() - Duration::from_secs(9_000);
         loop {
-            let on = enabled.as_ref().map(|e| e.load(Ordering::Relaxed)).unwrap_or(true);
-            let forced = force.swap(false, Ordering::Relaxed);
-            if on && (forced || last.elapsed() >= every) {
-                let result = fetch();
+            let on = app().slots.iter().any(|s| s.starts_with("ag-"));
+            if on && last.elapsed() >= Duration::from_secs(600) {
+                let res = antigravity();
                 last = Instant::now();
-                if tx.send(send(result)).is_err() {
+                if tx2.send(Msg::Agy(res)).is_err() {
                     return;
                 }
             }
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_secs(1));
         }
     });
+}
+
+fn apply(msg: Msg) {
+    let mut a = app();
+    let result = match msg {
+        Msg::Oc(r) => r,
+        Msg::Agy(r) => r,
+    };
+    match result {
+        Ok(rows) => {
+            for row in rows {
+                if let Some(i) = CATALOG.iter().position(|m| m.id == row.id) {
+                    a.values[i] = Some(Value { pct: row.pct, reset: row.reset });
+                }
+            }
+            a.error = None;
+            a.updated = Some(SystemTime::now());
+        }
+        Err(e) => a.error = Some(e),
+    }
 }
 
 // ---------- config ----------
@@ -291,12 +323,6 @@ where
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Config {
     slots: Vec<String>,
-    /// posición de la tira respecto del borde izquierdo de la bandeja
-    #[serde(default)]
-    dx: Option<i32>,
-    /// quedó pegada al widget: sigue su borde aunque cambie el ancho
-    #[serde(default)]
-    hug: bool,
 }
 
 fn config_path() -> Option<std::path::PathBuf> {
@@ -306,900 +332,547 @@ fn config_path() -> Option<std::path::PathBuf> {
     Some(dir.join("config.json"))
 }
 
-fn load_config() -> (Vec<String>, Option<i32>, bool) {
+fn load_config() -> Vec<String> {
     let fallback = || vec!["oc-month".to_string(), "ag-gew".to_string()];
-    let Some(path) = config_path() else {
-        return (fallback(), None, false);
-    };
-    let Ok(text) = std::fs::read_to_string(path) else {
-        return (fallback(), None, false);
-    };
-    let Ok(cfg) = serde_json::from_str::<Config>(&text) else {
-        return (fallback(), None, false);
-    };
+    let Some(path) = config_path() else { return fallback() };
+    let Ok(text) = std::fs::read_to_string(path) else { return fallback() };
+    let Ok(cfg) = serde_json::from_str::<Config>(&text) else { return fallback() };
     let slots: Vec<String> = cfg
         .slots
         .into_iter()
-        .filter(|id| meta(id).is_some())
+        .filter(|id| CATALOG.iter().any(|m| m.id == id))
         .take(2)
         .collect();
-    let slots = if slots.is_empty() { fallback() } else { slots };
-    (slots, cfg.dx, cfg.hug)
+    if slots.is_empty() {
+        fallback()
+    } else {
+        slots
+    }
 }
 
-fn save_config(slots: &[String], dx: Option<i32>, hug: bool) {
+fn save_config(slots: &[String]) {
     let Some(path) = config_path() else { return };
-    let cfg = Config { slots: slots.to_vec(), dx, hug };
+    let cfg = Config { slots: slots.to_vec() };
     if let Ok(text) = serde_json::to_string_pretty(&cfg) {
         let _ = std::fs::write(path, text);
     }
 }
 
-// ---------- ventana Win32 ----------
+// ---------- íconos ----------
 
-#[cfg(windows)]
-mod win {
-    use windows_sys::Win32::Foundation::{HWND, RECT};
-    use windows_sys::Win32::UI::WindowsAndMessaging::*;
+fn icon_for(src: Src, pct: u8) -> isize {
+    unsafe {
+        let size = GetSystemMetrics(SM_CXSMICON).max(16);
+        let mut bmi: BITMAPINFO = zeroed();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = size;
+        bmi.bmiHeader.biHeight = -size;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB as u32;
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
-
-    pub fn find(title: &str) -> Option<isize> {
-        let t = wide(title);
-        let h = unsafe { FindWindowW(std::ptr::null(), t.as_ptr()) };
-        (!h.is_null()).then_some(h as isize)
-    }
-
-    fn rect_of(h: HWND) -> Option<(i32, i32, i32, i32)> {
-        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        (unsafe { GetWindowRect(h, &mut r) } != 0).then_some((r.left, r.top, r.right, r.bottom))
-    }
-
-    fn tray_window() -> Option<HWND> {
-        let class = wide("Shell_TrayWnd");
-        let bar = unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) };
-        if bar.is_null() {
-            return None;
+        let mut bits: *mut std::ffi::c_void = null::<std::ffi::c_void>() as *mut _;
+        let screen = GetDC(std::ptr::null_mut());
+        let hbm = CreateDIBSection(screen, &bmi, DIB_RGB_COLORS, &mut bits, std::ptr::null_mut(), 0);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        if hbm.is_null() {
+            return 0;
         }
-        let notify = wide("TrayNotifyWnd");
-        let tray = unsafe { FindWindowExW(bar, std::ptr::null_mut(), notify.as_ptr(), std::ptr::null()) };
-        Some(if tray.is_null() { bar } else { tray })
-    }
 
-    /// Rect físico del área de la bandeja: (left, top, right, bottom).
-    pub fn tray_rect() -> Option<(i32, i32, i32, i32)> {
-        rect_of(tray_window()?)
-    }
+        let s = size as f32;
+        let c = s / 2.0;
+        let r_out = s / 2.0 - 0.5;
+        let stroke = (s * 0.14).max(2.0);
+        let r_mid = r_out - stroke / 2.0;
+        let filled = pct as f32 * 3.6;
+        let px: *mut u8 = bits as *mut u8;
 
-    /// La tira no se activa ni aparece en Alt+Tab; sin esto el clic deja que la
-    /// taskbar se levante por encima.
-    pub fn make_passive(hwnd: isize) {
-        let h = hwnd as HWND;
-        let style = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
-        let want = (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
-        if want == style {
-            return;
-        }
-        unsafe {
-            SetWindowLongPtrW(h, GWL_EXSTYLE, want as isize);
-            SetWindowPos(
-                h,
-                std::ptr::null_mut(),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-            );
-        }
-    }
-
-    /// La taskbar es topmost y se sube sola cuando la tocás: si quedó por encima,
-    /// se la vuelve a pasar abajo.
-    pub fn keep_on_top(hwnd: isize) {
-        let h = hwnd as HWND;
-        let bar = {
-            let class = wide("Shell_TrayWnd");
-            unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }
-        };
-        if bar.is_null() {
-            return;
-        }
-        let above = unsafe { GetWindow(h, GW_HWNDPREV) };
-        let taskbar_above = !above.is_null() && (above == bar || unsafe { IsChild(bar, above) } != 0);
-        if taskbar_above {
-            unsafe {
-                SetWindowPos(
-                    h,
-                    HWND_TOPMOST,
-                    0,
-                    0,
-                    0,
-                    0,
-                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                );
-            }
-        }
-    }
-
-    /// La taskbar también es topmost: hay que volver a ganarle el z-order.
-    pub fn raise(hwnd: isize) {
-        unsafe {
-            SetWindowPos(
-                hwnd as HWND,
-                HWND_TOPMOST,
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-            );
-        }
-    }
-
-    pub fn cursor_pos() -> Option<(i32, i32)> {
-        let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
-        (unsafe { GetCursorPos(&mut p) } != 0).then_some((p.x, p.y))
-    }
-
-    pub fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-        rect_of(hwnd as HWND)
-    }
-
-    /// El widget de música no tiene ventana propia (lo pinta FluentFlyout sobre toda
-    /// la taskbar), así que se mide leyendo una fila de píxeles. Se camina desde la
-    /// bandeja hacia la izquierda: el borde es el último píxel que no es fondo antes
-    /// de un hueco mayor que BRIDGE. No depende de dónde esté la tira, así que no
-    /// puede realimentarse y correrse sola.
-    pub fn widget_left(tray_left: i32, y: i32, skip: (i32, i32)) -> Option<i32> {
-        use std::collections::HashMap;
-        use windows_sys::Win32::Graphics::Gdi::*;
-
-        const START: i32 = 900; // a la derecha de los íconos fijos
-        const BRIDGE: i32 = 10; // hueco máximo dentro del widget
-        let width = tray_left - 1 - START;
-        if width < 20 {
-            return None;
-        }
-        unsafe {
-            let screen = GetDC(std::ptr::null_mut());
-            if screen.is_null() {
-                return None;
-            }
-            let mem = CreateCompatibleDC(screen);
-            let bmp = CreateCompatibleBitmap(screen, width, 1);
-            let old = SelectObject(mem, bmp);
-            let copied = BitBlt(mem, 0, 0, width, 1, screen, START, y, SRCCOPY | CAPTUREBLT);
-            let mut info: BITMAPINFO = std::mem::zeroed();
-            info.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
-            info.bmiHeader.biWidth = width;
-            info.bmiHeader.biHeight = -1;
-            info.bmiHeader.biPlanes = 1;
-            info.bmiHeader.biBitCount = 32;
-            info.bmiHeader.biCompression = BI_RGB;
-            let mut buf = vec![0u8; (width * 4) as usize];
-            let lines = GetDIBits(
-                mem,
-                bmp,
-                0,
-                1,
-                buf.as_mut_ptr() as *mut _,
-                &mut info,
-                DIB_RGB_COLORS,
-            );
-            SelectObject(mem, old);
-            DeleteObject(bmp);
-            DeleteDC(mem);
-            ReleaseDC(std::ptr::null_mut(), screen);
-            if copied == 0 || lines == 0 {
-                return None;
-            }
-
-            // el color más repetido de la fila es el fondo de la taskbar
-            let mut counts: HashMap<u32, u32> = HashMap::new();
-            for i in 0..width as usize {
-                let c = u32::from_le_bytes([buf[i * 4], buf[i * 4 + 1], buf[i * 4 + 2], 0]);
-                *counts.entry(c).or_insert(0) += 1;
-            }
-            let (bg, _) = counts.into_iter().max_by_key(|(_, n)| *n)?;
-            let (b0, g0, r0) = (
-                (bg & 0xff) as i32,
-                ((bg >> 8) & 0xff) as i32,
-                ((bg >> 16) & 0xff) as i32,
-            );
-
-            let mut seen = false;
-            let mut gap = 0;
-            let mut last = 0;
-            for i in (0..width as usize).rev() {
-                let x = START + i as i32;
-                if x >= skip.0 && x <= skip.1 {
-                    continue; // nuestra tira: no cuenta ni como fondo ni como widget
-                }
-                let (b, g, r) = (
-                    buf[i * 4] as i32,
-                    buf[i * 4 + 1] as i32,
-                    buf[i * 4 + 2] as i32,
-                );
-                if (b - b0).abs() + (g - g0).abs() + (r - r0).abs() > 14 {
-                    seen = true;
-                    gap = 0;
-                    last = x;
-                } else if seen {
-                    gap += 1;
-                    if gap > BRIDGE {
-                        break;
-                    }
-                }
-            }
-            (seen && tray_left - last <= 600).then_some(last)
-        }
-    }
-
-    pub fn client_size(hwnd: isize) -> Option<(i32, i32)> {
-        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        (unsafe { GetClientRect(hwnd as HWND, &mut r) } != 0).then_some((r.right, r.bottom))
-    }
-
-    pub fn place(hwnd: isize, x: i32, y: i32, w: i32, h: i32) {
-        unsafe {
-            SetWindowPos(
-                hwnd as HWND,
-                HWND_TOPMOST,
-                x,
-                y,
-                w,
-                h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
-    }
-}
-
-// ---------- app ----------
-
-struct App {
-    slots: Vec<String>,
-    values: [Option<Value>; 7],
-    dx: Option<i32>,
-    hug: bool,
-    drag: Option<(i32, i32)>,
-    dragging: bool,
-    open: bool,
-    error: Option<String>,
-    updated: Option<SystemTime>,
-    hwnd: Option<isize>,
-    placed: Option<(i32, i32, i32, i32)>,
-    frame_w: i32,
-    frame_h: i32,
-    last_sync: Instant,
-    outside_since: Option<Instant>,
-    rx: Receiver<Msg>,
-    force_oc: Arc<AtomicBool>,
-    force_agy: Arc<AtomicBool>,
-    agy_on: Arc<AtomicBool>,
-}
-
-impl App {
-    fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        install_fonts(&cc.egui_ctx);
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
-
-        let (slots, dx, hug) = load_config();
-        let (tx, rx) = channel();
-
-        let force_oc = Arc::new(AtomicBool::new(true));
-        let force_agy = Arc::new(AtomicBool::new(true));
-        let agy_on = Arc::new(AtomicBool::new(slots.iter().any(|id| id.starts_with("ag-"))));
-
-        spawn_source(opencode, Msg::Oc, tx.clone(), force_oc.clone(), None, Duration::from_secs(60));
-        spawn_source(
-            antigravity,
-            Msg::Agy,
-            tx,
-            force_agy.clone(),
-            Some(agy_on.clone()),
-            Duration::from_secs(600),
-        );
-
-        Self {
-            slots,
-            values: [None; 7],
-            dx,
-            hug,
-            drag: None,
-            dragging: false,
-            open: false,
-            error: None,
-            updated: None,
-            hwnd: None,
-            placed: None,
-            frame_w: 0,
-            frame_h: 0,
-            last_sync: Instant::now() - Duration::from_secs(10),
-            outside_since: None,
-            rx,
-            force_oc,
-            force_agy,
-            agy_on,
-        }
-    }
-
-    fn value(&self, id: &str) -> Option<Value> {
-        let i = CATALOG.iter().position(|m| m.id == id)?;
-        self.values[i]
-    }
-
-    fn toggle_slot(&mut self, id: &str) {
-        if let Some(i) = self.slots.iter().position(|s| s == id) {
-            self.slots.remove(i);
-        } else if self.slots.len() < 2 {
-            self.slots.push(id.to_string());
-        } else {
-            return;
-        }
-        self.agy_on
-            .store(self.slots.iter().any(|s| s.starts_with("ag-")), Ordering::Relaxed);
-        save_config(&self.slots, self.dx, self.hug);
-        self.placed = None;
-    }
-
-    fn drain(&mut self) {
-        while let Ok(msg) = self.rx.try_recv() {
-            let result = match msg {
-                Msg::Oc(r) => r,
-                Msg::Agy(r) => r,
-            };
-            match result {
-                Ok(rows) => {
-                    for row in rows {
-                        if let Some(i) = CATALOG.iter().position(|m| m.id == row.id) {
-                            self.values[i] = Some(Value { pct: row.pct, reset: row.reset });
+        for y in 0..size {
+            for x in 0..size {
+                let mut acc = [0f32; 4];
+                for sy in 0..4 {
+                    for sx in 0..4 {
+                        let fx = x as f32 + (sx as f32 + 0.5) / 4.0;
+                        let fy = y as f32 + (sy as f32 + 0.5) / 4.0;
+                        let dx = fx - c;
+                        let dy = fy - c;
+                        let r = (dx * dx + dy * dy).sqrt();
+                        if (r - r_mid).abs() > stroke / 2.0 {
+                            continue;
                         }
+                        let a = (dy.atan2(dx).to_degrees() + 90.0 + 360.0) % 360.0;
+                        let (col, alpha) = match src {
+                            Src::Oc => (WHITE, if a < filled { 1.0 } else { DIM }),
+                            Src::Agy => {
+                                let q = (a / 90.0) as usize % 4;
+                                (GOOGLE[q], if a < filled { 1.0 } else { DIM })
+                            }
+                        };
+                        acc[0] += col[0] * alpha;
+                        acc[1] += col[1] * alpha;
+                        acc[2] += col[2] * alpha;
+                        acc[3] += alpha;
                     }
-                    self.error = None;
-                    self.updated = Some(SystemTime::now());
                 }
-                Err(e) => self.error = Some(e),
-            }
-        }
-    }
-
-    /// Mantiene la ventana pegada a la bandeja y del alto justo.
-    fn sync_window(&mut self, ctx: &egui::Context) {
-        if self.hwnd.is_none() {
-            self.hwnd = win::find("cuotas-ia-bar");
-            if let Some(h) = self.hwnd {
-                win::make_passive(h);
-            }
-        }
-        let Some(hwnd) = self.hwnd else { return };
-        HWND.store(hwnd, Ordering::Relaxed);
-        win::make_passive(hwnd);
-        win::raise(hwnd);
-        let Some((left, top, right, bottom)) = win::tray_rect() else { return };
-        if self.dragging {
-            return;
-        }
-
-        let ppp = ctx.pixels_per_point();
-        let inner_w = (W * ppp).round() as i32;
-        let inner_h = bottom - top + if self.open { (POP_H * ppp).round() as i32 } else { 0 };
-
-        // el marco invisible de la ventana come pixeles: se mide y se compensa
-        for _ in 0..2 {
-            let w = inner_w + self.frame_w;
-            let h = inner_h + self.frame_h;
-            // la tira va justo a la izquierda de la bandeja; si no entra, al borde
-            // techo duro: nunca a la derecha del borde medido del widget
-            let measured = BOUNDARY.load(Ordering::Relaxed);
-            let boundary = if measured > 0 { measured } else { left };
-            let limit = (boundary - w - AIRE).clamp(0, (right - w).max(0));
-            let x = if self.hug {
-                limit
-            } else {
-                match self.dx {
-                    Some(dx) => (left + dx).clamp(0, limit),
-                    None => limit,
-                }
-            };
-            let target = (x, bottom - h, w, h);
-            if self.placed != Some(target) {
-                win::place(hwnd, x, target.1, w, h);
-                self.placed = Some(target);
-            }
-            match win::client_size(hwnd) {
-                Some((cw, ch)) if cw > 0 && ch > 0 => {
-                    let (fw, fh) = (w - cw, h - ch);
-                    if fw == self.frame_w && fh == self.frame_h {
-                        break;
-                    }
-                    self.frame_w = fw;
-                    self.frame_h = fh;
-                }
-                _ => break,
-            }
-        }
-    }
-}
-
-impl eframe::App for App {
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0, 0.0, 0.0, 0.0]
-    }
-
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        self.drain();
-        if self.last_sync.elapsed() >= Duration::from_secs(2) {
-            self.last_sync = Instant::now();
-            self.sync_window(ctx);
-        } else if self.placed.is_none() {
-            self.sync_window(ctx);
-        }
-
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(Color32::TRANSPARENT))
-            .show(ctx, |ui| {
-                let full = ui.max_rect();
-                let strip_h = if self.open {
-                    (full.height() - POP_H).max(20.0)
-                } else {
-                    full.height()
-                };
-                let strip = Rect::from_min_max(
-                    egui::pos2(full.left(), full.bottom() - strip_h),
-                    full.max,
-                );
-
-                if self.open {
-                    let pop = Rect::from_min_max(
-                        full.min,
-                        egui::pos2(full.right(), full.bottom() - strip_h - 6.0),
-                    );
-                    self.draw_popover(ui, pop);
-                }
-                self.draw_strip(ui, strip);
-            });
-
-        if self.dragging && !ctx.input(|i| i.pointer.any_down()) {
-            self.dragging = false;
-            self.drag = None;
-            self.placed = None;
-            save_config(&self.slots, self.dx, self.hug);
-        }
-
-        // cerrar al dejar de apuntar al panel
-        let inside = ctx
-            .input(|i| i.pointer.hover_pos())
-            .map(|p| ctx.screen_rect().contains(p))
-            .unwrap_or(false);
-        if !self.open {
-            self.outside_since = None;
-        } else if inside {
-            self.outside_since = None;
-        } else {
-            let start = *self.outside_since.get_or_insert_with(Instant::now);
-            if start.elapsed() > Duration::from_millis(2200) {
-                self.open = false;
-                self.placed = None;
-                self.outside_since = None;
+                let n = 16.0;
+                let off = ((y * size + x) * 4) as isize;
+                let to = |v: f32| (v * 255.0).round().clamp(0.0, 255.0) as u8;
+                *px.offset(off) = to(acc[2] / n);     // B
+                *px.offset(off + 1) = to(acc[1] / n); // G
+                *px.offset(off + 2) = to(acc[0] / n); // R
+                *px.offset(off + 3) = to(acc[3] / n); // A
             }
         }
 
-        // en reposo solo se redibuja para mover el contador de reset
-        ctx.request_repaint_after(Duration::from_millis(if self.open { 250 } else { 30_000 }));
-    }
-}
-
-impl App {
-    fn draw_strip(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let painter = ui.painter();
-        let resp = ui
-            .interact(rect, egui::Id::new("strip"), Sense::click_and_drag())
-            .on_hover_cursor(egui::CursorIcon::Grab);
-
-        // arrastre: el delta sale del cursor absoluto, no de la ventana (que se mueve)
-        if resp.drag_started() {
-            if let (Some((cx, _)), Some((left, _t, _r, _b)), Some(placed)) =
-                (win::cursor_pos(), win::tray_rect(), self.placed)
-            {
-                self.drag = Some((cx, placed.0));
-                self.dragging = true;
-                let _ = left;
-            }
-        }
-        if resp.dragged() {
-            if let (Some((start_cx, win_x)), Some((cx, _)), Some((left, _t, right, _b)), Some(placed)) =
-                (self.drag, win::cursor_pos(), win::tray_rect(), self.placed)
-            {
-                let (_, y, w, h) = placed;
-                let measured = BOUNDARY.load(Ordering::Relaxed);
-                let boundary = if measured > 0 { measured } else { left };
-                let limit = (boundary - w - AIRE).clamp(0, (right - w).max(0));
-                let x = (win_x + (cx - start_cx)).clamp(0, limit);
-                self.hug = false;
-                if let Some(hwnd) = self.hwnd {
-                    win::place(hwnd, x, y, w, h);
-                    self.placed = Some((x, y, w, h));
-                    self.dx = Some(x - left);
-                }
-            }
-        }
-        if resp.drag_stopped() {
-            self.dragging = false;
-            self.drag = None;
-            // si la soltaste contra el tope, queda pegada al widget
-            if let (Some((left, _t, right, _b)), Some((x, _y, w, _h))) =
-                (win::tray_rect(), self.placed)
-            {
-                let measured = BOUNDARY.load(Ordering::Relaxed);
-                let boundary = if measured > 0 { measured } else { left };
-                let limit = (boundary - w - AIRE).clamp(0, (right - w).max(0));
-                self.hug = x >= limit - 8;
-            }
-            self.placed = None;
-            save_config(&self.slots, self.dx, self.hug);
-        }
-        if resp.clicked() {
-            self.open = !self.open;
-            self.placed = None;
-            self.outside_since = None;
-        }
-
-        let rows = self.slots.len().max(1);
-        let row_h = rect.height() / rows as f32;
-        for (i, id) in self.slots.clone().iter().enumerate() {
-            let y = rect.top() + row_h * (i as f32 + 0.5);
-            self.draw_row(ui, painter, rect, y, id);
-        }
-        if self.slots.is_empty() {
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                "elegí 2 límites",
-                FontId::new(10.5, FontFamily::Monospace),
-                C_DIM,
-            );
-        }
-    }
-
-    fn draw_row(&self, ui: &egui::Ui, painter: &egui::Painter, rect: Rect, y: f32, id: &str) {
-        let Some(m) = meta(id) else { return };
-        let v = self.value(id);
-        let pad = 6.0;
-        let tag_w = 26.0;
-        let label_w = 22.0;
-        let value_w = 66.0;
-        let gap = 6.0;
-
-        let row = Rect::from_min_max(
-            egui::pos2(rect.left() + 2.0, y - 10.0),
-            egui::pos2(rect.right() - 2.0, y + 10.0),
-        );
-        if ui
-            .interact(row, egui::Id::new(("row", id)), Sense::hover())
-            .hovered()
-            && self.open
-        {
-            painter.rect_filled(row, Rounding::same(4.0_f32), Color32::from_white_alpha(8));
-        }
-
-        painter.text(
-            egui::pos2(rect.left() + pad + tag_w, y),
-            Align2::RIGHT_CENTER,
-            match m.src {
-                Src::Oc => "oc",
-                Src::Agy => "agy",
-            },
-            FontId::new(10.0, FontFamily::Monospace),
-            src_color(m.src),
-        );
-        painter.text(
-            egui::pos2(rect.left() + pad + tag_w + gap, y),
-            Align2::LEFT_CENTER,
-            m.short,
-            FontId::new(10.5, FontFamily::Monospace),
-            C_DIM,
-        );
-
-        let blocks_x = rect.left() + pad + tag_w + gap + label_w + gap;
-        let blocks_w = rect.right() - pad - value_w - gap - blocks_x;
-        let bw = ((blocks_w - 9.0 * 2.0) / 10.0).max(3.0);
-        let pct = v.map(|x| x.pct).unwrap_or(0);
-        let color = tone(pct);
-        for b in 0..10 {
-            let x0 = blocks_x + b as f32 * (bw + 2.0);
-            let br = Rect::from_min_size(egui::pos2(x0, y - 4.0), egui::vec2(bw, 8.0));
-            let on = v.is_some() && pct >= ((b + 1) * 10) as u8;
-            painter.rect_filled(br, Rounding::same(1.5_f32), if on { color } else { C_TRACK });
-        }
-
-        let text = match v {
-            Some(x) => format!("{}% · {}", x.pct, until(x.reset)),
-            None => "—".to_string(),
+        let mask = CreateBitmap(size, size, 1, 1, std::ptr::null());
+        let info = ICONINFO {
+            fIcon: 1,
+            xHotspot: 0,
+            yHotspot: 0,
+            hbmMask: mask,
+            hbmColor: hbm,
         };
-        painter.text(
-            egui::pos2(rect.right() - pad, y),
-            Align2::RIGHT_CENTER,
-            text,
-            FontId::new(10.5, FontFamily::Monospace),
-            C_TEXT,
-        );
-    }
-
-    fn draw_popover(&mut self, ui: &mut egui::Ui, rect: Rect) {
-        let painter = ui.painter().clone();
-        painter.rect_filled(rect, Rounding::same(8.0_f32), C_POP);
-        painter.rect_stroke(rect, Rounding::same(8.0_f32), Stroke::new(1.0_f32, C_POP_BORDER));
-
-        let pad = 13.0;
-        let mut y = rect.top() + 16.0;
-
-        painter.text(
-            egui::pos2(rect.left() + pad, y),
-            Align2::LEFT_CENTER,
-            "EN LA BARRA",
-            bold(10.0),
-            C_TEXT,
-        );
-        painter.text(
-            egui::pos2(rect.right() - pad, y),
-            Align2::RIGHT_CENTER,
-            format!("{} de 2", self.slots.len()),
-            FontId::new(10.0, FontFamily::Monospace),
-            C_DIM,
-        );
-        y += 16.0;
-        painter.line_segment(
-            [
-                egui::pos2(rect.left(), y),
-                egui::pos2(rect.right(), y),
-            ],
-            Stroke::new(1.0_f32, C_POP_LINE),
-        );
-        y += 12.0;
-
-        for (group, src) in [("opencode go", Src::Oc), ("antigravity", Src::Agy)] {
-            painter.text(
-                egui::pos2(rect.left() + pad, y),
-                Align2::LEFT_CENTER,
-                match src {
-                    Src::Oc => "oc",
-                    Src::Agy => "agy",
-                },
-                FontId::new(9.5, FontFamily::Monospace),
-                src_color(src),
-            );
-            painter.text(
-                egui::pos2(rect.left() + pad + 27.0, y),
-                Align2::LEFT_CENTER,
-                group,
-                FontId::new(9.5, FontFamily::Monospace),
-                C_DIM,
-            );
-            y += 17.0;
-
-            for m in CATALOG.iter().filter(|m| m.src == src) {
-                let row = Rect::from_min_max(
-                    egui::pos2(rect.left() + 5.0, y - 12.0),
-                    egui::pos2(rect.right() - 5.0, y + 12.0),
-                );
-                let on = self.slots.iter().any(|s| s == m.id);
-                let full = !on && self.slots.len() >= 2;
-                let resp = ui.interact(
-                    row,
-                    egui::Id::new(("opt", m.id)),
-                    if full { Sense::hover() } else { Sense::click() },
-                );
-                if resp.hovered() && !full {
-                    painter.rect_filled(row, Rounding::same(4.0_f32), Color32::from_white_alpha(8));
-                }
-                if resp.clicked() {
-                    self.toggle_slot(m.id);
-                }
-
-                let box_rect = Rect::from_center_size(
-                    egui::pos2(row.left() + 17.0, y),
-                    egui::vec2(13.0, 13.0),
-                );
-                let box_fill = if on { C_OK } else { Color32::from_rgb(0x0f, 0x12, 0x11) };
-                let box_line = if on {
-                    C_OK
-                } else if full {
-                    Color32::from_rgb(0x2c, 0x31, 0x35)
-                } else {
-                    Color32::from_rgb(0x4a, 0x50, 0x55)
-                };
-                painter.rect_filled(box_rect, Rounding::same(3.0_f32), box_fill);
-                painter.rect_stroke(box_rect, Rounding::same(3.0_f32), Stroke::new(1.0_f32, box_line));
-                if on {
-                    painter.line_segment(
-                        [
-                            egui::pos2(box_rect.left() + 3.0, y),
-                            egui::pos2(box_rect.left() + 5.5, y + 2.5),
-                        ],
-                        Stroke::new(1.8_f32, C_POP),
-                    );
-                    painter.line_segment(
-                        [
-                            egui::pos2(box_rect.left() + 5.5, y + 2.5),
-                            egui::pos2(box_rect.left() + 10.0, y - 2.5),
-                        ],
-                        Stroke::new(1.8_f32, C_POP),
-                    );
-                }
-
-                let name_color = if full { C_DIM } else { C_TEXT };
-                painter.text(
-                    egui::pos2(row.left() + 30.0, y),
-                    Align2::LEFT_CENTER,
-                    m.name,
-                    FontId::new(12.0, FontFamily::Monospace),
-                    name_color,
-                );
-                let v = self.value(m.id);
-                painter.text(
-                    egui::pos2(row.right() - 6.0, y),
-                    Align2::RIGHT_CENTER,
-                    match v {
-                        Some(x) => format!("{}%", x.pct),
-                        None => "—".to_string(),
-                    },
-                    FontId::new(12.0, bold_family()),
-                    if full {
-                        C_DIM
-                    } else {
-                        v.map(|x| tone(x.pct)).unwrap_or(C_DIM)
-                    },
-                );
-                if let Some(x) = v {
-                    painter.text(
-                        egui::pos2(row.right() - 44.0, y),
-                        Align2::RIGHT_CENTER,
-                        when(x.reset),
-                        FontId::new(10.0, FontFamily::Monospace),
-                        Color32::from_rgb(0x6b, 0x74, 0x70),
-                    );
-                }
-                y += 24.0;
-            }
-            y += 6.0;
-        }
-
-        // pie
-        let foot_y = rect.bottom() - 17.0;
-        painter.line_segment(
-            [
-                egui::pos2(rect.left(), foot_y - 15.0),
-                egui::pos2(rect.right(), foot_y - 15.0),
-            ],
-            Stroke::new(1.0_f32, C_POP_LINE),
-        );
-        let status = match &self.error {
-            Some(e) => e.clone(),
-            None => format!("actualizado {}", ago(self.updated)),
-        };
-        let color = if self.error.is_some() { C_WARN } else { C_DIM };
-        painter.text(
-            egui::pos2(rect.left() + pad, foot_y),
-            Align2::LEFT_CENTER,
-            status,
-            FontId::new(10.0, FontFamily::Monospace),
-            color,
-        );
-
-        let btn = Rect::from_min_max(
-            egui::pos2(rect.right() - pad - 66.0, foot_y - 9.0),
-            egui::pos2(rect.right() - pad, foot_y + 9.0),
-        );
-        let resp = ui.interact(btn, egui::Id::new("refresh"), Sense::click());
-        painter.rect_filled(
-            btn,
-            Rounding::same(4.0_f32),
-            if resp.hovered() {
-                Color32::from_rgb(0x2a, 0x2f, 0x34)
-            } else {
-                Color32::from_rgb(0x22, 0x26, 0x2a)
-            },
-        );
-        painter.rect_stroke(btn, Rounding::same(4.0_f32), Stroke::new(1.0_f32, C_POP_BORDER));
-        painter.text(
-            btn.center(),
-            Align2::CENTER_CENTER,
-            "actualizar",
-            FontId::new(10.0, FontFamily::Monospace),
-            C_TEXT,
-        );
-        if resp.clicked() {
-            self.force_oc.store(true, Ordering::Relaxed);
-            if self.agy_on.load(Ordering::Relaxed) {
-                self.force_agy.store(true, Ordering::Relaxed);
-            }
-        }
+        let hicon = CreateIconIndirect(&info);
+        DeleteObject(hbm);
+        DeleteObject(mask);
+        hicon as isize
     }
 }
 
-fn bold_family() -> FontFamily {
-    FontFamily::Name("bold".into())
+// ---------- bandeja ----------
+
+const TRAY_MSG: u32 = WM_APP + 1;
+const DATA_MSG: u32 = WM_APP + 2;
+const MENU_UPDATE: usize = 1;
+const MENU_QUIT: usize = 2;
+
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain(Some(0)).collect()
 }
 
-fn bold(size: f32) -> FontId {
-    FontId::new(size, bold_family())
+fn tray_data(uid: u32, hwnd: HWND, hicon: isize, tip: &str) -> NOTIFYICONDATAW {
+    let mut d: NOTIFYICONDATAW = unsafe { zeroed() };
+    d.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    d.hWnd = hwnd;
+    d.uID = uid;
+    d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    d.uCallbackMessage = TRAY_MSG;
+    d.hIcon = hicon as HICON;
+    let t: Vec<u16> = tip.encode_utf16().take(127).collect();
+    d.szTip[..t.len()].copy_from_slice(&t);
+    d
 }
 
-fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consola.ttf") {
-        fonts
-            .font_data
-            .insert("mono".to_owned(), egui::FontData::from_owned(bytes));
-        fonts
-            .families
-            .entry(FontFamily::Monospace)
-            .or_default()
-            .insert(0, "mono".to_owned());
-    }
-    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consolab.ttf") {
-        fonts
-            .font_data
-            .insert("monob".to_owned(), egui::FontData::from_owned(bytes));
-        fonts
-            .families
-            .insert(FontFamily::Name("bold".into()), vec!["monob".to_owned()]);
-    }
-    ctx.set_fonts(fonts);
+fn tray_hint(hwnd: HWND) {
+    let mut d = tray_data(1, hwnd, 0, "");
+    d.uFlags = NIF_INFO;
+    let title: Vec<u16> = "Cuotas IA".encode_utf16().collect();
+    let body: Vec<u16> = "Los íconos quedaron en el cajón (^). Arrastralos a la barra para verlos siempre."
+        .encode_utf16()
+        .take(255)
+        .collect();
+    d.szInfoTitle[..title.len()].copy_from_slice(&title);
+    d.szInfo[..body.len()].copy_from_slice(&body);
+    d.dwInfoFlags = NIIF_INFO;
+    unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
 }
 
-static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
-
-fn main() -> eframe::Result<()> {
-    // vigilante: z-order cada 300 ms y medida del widget cada 1,2 s
-    std::thread::spawn(|| {
-        let mut tick: u32 = 0;
-        loop {
-            let h = HWND.load(Ordering::Relaxed);
-            if h != 0 {
-                win::make_passive(h);
-                win::keep_on_top(h);
-                if tick % 2 == 0 {
-                    if let (Some((left, top, _r, bottom)), Some((wl, _wt, wr, _wb))) =
-                        (win::tray_rect(), win::window_rect(h))
-                    {
-                        let y = top + (bottom - top) / 2;
-                        let found = win::widget_left(left, y, (wl - 2, wr + 2));
-                        // un "widget" de más de 600 px es un falso positivo (iconos)
-                        let boundary = found.filter(|x| left - x <= 600).unwrap_or(left);
-                        BOUNDARY.store(boundary, Ordering::Relaxed);
-                        let w = wr - wl;
-                        if wr > boundary - AIRE {
-                            win::place(h, boundary - w - AIRE, _wt, w, _wb - _wt);
-                        }
-                    }
-                }
-            }
-            tick = tick.wrapping_add(1);
-            std::thread::sleep(Duration::from_millis(300));
-        }
-    });
-
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("cuotas-ia-bar")
-            .with_inner_size([W, 48.0])
-            .with_position([0.0, 0.0])
-            .with_decorations(false)
-            .with_transparent(true)
-            .with_resizable(false)
-            .with_always_on_top()
-            .with_taskbar(false)
-            .with_active(false),
-        ..Default::default()
+fn tray_update(hwnd: HWND) {
+    let (slots, values) = {
+        let a = app();
+        (a.slots.clone(), a.values)
     };
-    eframe::run_native(
-        "cuotas-ia-bar",
-        options,
-        Box::new(|cc| Ok(Box::new(App::new(cc)))),
-    )
+    for uid in 1..=2u32 {
+        let idx = (uid - 1) as usize;
+        if idx >= slots.len() {
+            let d = tray_data(uid, hwnd, 0, "");
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &d) };
+            continue;
+        }
+        let m = CATALOG.iter().find(|m| m.id == slots[idx]).copied();
+        let Some(m) = m else { continue };
+        let v = values[CATALOG.iter().position(|x| x.id == m.id).unwrap()].unwrap_or_default();
+        let hicon = icon_for(m.src, v.pct);
+        let tip = format!("{} · {} — {} % · reset {}", source_name(m.src), m.name, v.pct, until(v.reset));
+        let d = tray_data(uid, hwnd, hicon, &tip);
+        let ok = unsafe { Shell_NotifyIconW(NIM_MODIFY, &d) };
+        if ok == 0 {
+            unsafe { Shell_NotifyIconW(NIM_ADD, &d) };
+        }
+        if hicon != 0 {
+            unsafe { DestroyIcon(hicon as HICON) };
+        }
+    }
+}
+
+fn source_name(src: Src) -> &'static str {
+    match src {
+        Src::Oc => "OpenCode Go",
+        Src::Agy => "Antigravity",
+    }
+}
+
+// ---------- popover ----------
+
+const W: i32 = 310;
+const H: i32 = 300;
+const ROW_H: i32 = 26;
+
+fn fonts() -> &'static [isize; 4] {
+    static F: OnceLock<[isize; 4]> = OnceLock::new();
+    F.get_or_init(|| {
+        let face = wide("Consolas");
+        let make = |h: i32, weight: i32| unsafe {
+            CreateFontW(
+                h, 0, 0, 0, weight, 0, 0, 0,
+                DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32, CLIP_DEFAULT_PRECIS as u32,
+                CLEARTYPE_QUALITY as u32, (DEFAULT_PITCH | FF_MODERN) as u32,
+                face.as_ptr(),
+            ) as isize
+        };
+        [make(-13, 400), make(-13, 700), make(-11, 400), make(-10, 400)]
+    })
+}
+
+unsafe fn fill(hdc: HDC, r: RECT, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    FillRect(hdc, &r, brush);
+    DeleteObject(brush);
+}
+
+unsafe fn text(hdc: HDC, s: &str, r: RECT, flags: u32, color: COLORREF, font: isize) {
+    let mut rr = r;
+    let old = SelectObject(hdc, font as HGDIOBJ);
+    SetBkMode(hdc, TRANSPARENT as i32);
+    SetTextColor(hdc, color);
+    let w = wide(s);
+    DrawTextW(hdc, w.as_ptr(), -1, &mut rr, flags);
+    SelectObject(hdc, old);
+}
+
+fn rows_layout() -> Vec<(usize, RECT)> {
+    let mut out = Vec::new();
+    let mut y = 58;
+    for (i, m) in CATALOG.iter().enumerate() {
+        if i == 3 {
+            y += 20;
+        }
+        out.push((
+            i,
+            RECT { left: 5, top: y, right: W - 5, bottom: y + ROW_H },
+        ));
+        y += ROW_H;
+        let _ = m;
+    }
+    out
+}
+
+unsafe fn draw_popover(hwnd: HWND) {
+    let a = app();
+    let hdc = GetDC(hwnd);
+    let full = RECT { left: 0, top: 0, right: W, bottom: H };
+    fill(hdc, full, C_BG);
+
+    let f = fonts();
+    let (f13, f13b, f10) = (f[0], f[1], f[3]);
+    let left = RECT { left: 13, top: 12, right: 200, bottom: 32 };
+    text(hdc, "EN LA BANDEJA", left, DT_LEFT | DT_VCENTER | DT_SINGLELINE, C_TEXT, f13b);
+    let right = RECT { left: W - 90, top: 12, right: W - 13, bottom: 32 };
+    text(hdc, &format!("{} de 2", a.slots.len()), right, DT_RIGHT | DT_VCENTER | DT_SINGLELINE, C_DIMT, f10);
+    fill(hdc, RECT { left: 0, top: 38, right: W, bottom: 39 }, C_LINE);
+
+    // grupos
+    for (gi, src) in [Src::Oc, Src::Agy].iter().enumerate() {
+        let gy = if gi == 0 { 44 } else { 142 };
+        text(hdc, if *src == Src::Oc { "oc" } else { "agy" },
+             RECT { left: 13, top: gy, right: 40, bottom: gy + 16 },
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE, if *src == Src::Oc { C_OC } else { C_AG }, f10);
+        text(hdc, if *src == Src::Oc { "opencode go" } else { "antigravity" },
+             RECT { left: 40, top: gy, right: 200, bottom: gy + 16 },
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE, C_DIMT, f10);
+    }
+
+    for (i, r) in rows_layout() {
+        let m = &CATALOG[i];
+        let on = a.slots.iter().any(|s| s == m.id);
+        let full = !on && a.slots.len() >= 2;
+        if a.hover == Some(i) && !full {
+            let rr = RECT { left: r.left + 6, top: r.top + 3, right: r.right - 6, bottom: r.bottom - 3 };
+            let brush = CreateSolidBrush(C_HOVER);
+            let pen = CreatePen(PS_NULL, 0, 0);
+            let ob = SelectObject(hdc, brush);
+            let op = SelectObject(hdc, pen);
+            RoundRect(hdc, rr.left, rr.top, rr.right, rr.bottom, 8, 8);
+            SelectObject(hdc, ob);
+            SelectObject(hdc, op);
+            DeleteObject(brush);
+            DeleteObject(pen);
+        }
+        // checkbox
+        let bx = r.left + 12;
+        let by = (r.top + r.bottom) / 2 - 6;
+        let pen = CreatePen(PS_SOLID, 1, if on { C_OKT } else if full { C_LINE } else { rgb(0x4a, 0x50, 0x55) });
+        let inside = CreateSolidBrush(if on { C_OKT } else { rgb(0x0f, 0x12, 0x11) });
+        let ob = SelectObject(hdc, inside);
+        let op = SelectObject(hdc, pen);
+        RoundRect(hdc, bx, by, bx + 13, by + 13, 6, 6);
+        SelectObject(hdc, ob);
+        SelectObject(hdc, op);
+        DeleteObject(pen);
+        DeleteObject(inside);
+        if on {
+            let pen = CreatePen(PS_SOLID, 2, C_BG);
+            let op = SelectObject(hdc, pen);
+            MoveToEx(hdc, bx + 3, by + 6, std::ptr::null_mut());
+            LineTo(hdc, bx + 5, by + 9);
+            LineTo(hdc, bx + 10, by + 4);
+            SelectObject(hdc, op);
+            DeleteObject(pen);
+        }
+        // textos
+        text(hdc, m.name, RECT { left: r.left + 32, top: r.top, right: r.right - 110, bottom: r.bottom },
+             DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS, if full { C_DIMT } else { C_TEXT }, f13);
+        let v = a.values[i];
+        text(hdc, &when(v.and_then(|x| x.reset)),
+             RECT { left: r.right - 108, top: r.top, right: r.right - 46, bottom: r.bottom },
+             DT_RIGHT | DT_VCENTER | DT_SINGLELINE, rgb(0x6b, 0x74, 0x70), f10);
+        text(hdc, &match v { Some(x) => format!("{}%", x.pct), None => "—".to_string() },
+             RECT { left: r.right - 44, top: r.top, right: r.right - 8, bottom: r.bottom },
+             DT_RIGHT | DT_VCENTER | DT_SINGLELINE,
+             if full { C_DIMT } else { v.map(|x| tone(x.pct)).unwrap_or(C_DIMT) }, f13b);
+    }
+
+    fill(hdc, RECT { left: 0, top: H - 40, right: W, bottom: H - 39 }, C_LINE);
+    let status = match &a.error {
+        Some(e) => e.clone(),
+        None => format!("actualizado {}", ago(a.updated)),
+    };
+    text(hdc, &status, RECT { left: 13, top: H - 32, right: W - 86, bottom: H - 12 },
+         DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
+         if a.error.is_some() { C_WARN } else { C_DIMT }, f10);
+    let btn = RECT { left: W - 78, top: H - 33, right: W - 12, bottom: H - 11 };
+    fill(hdc, btn, C_BTN);
+    text(hdc, "actualizar", btn, DT_CENTER | DT_VCENTER | DT_SINGLELINE, C_TEXT, f10);
+
+    ReleaseDC(hwnd, hdc);
+}
+
+unsafe fn show_popup(hwnd: HWND, uid: u32) {
+    let id = NOTIFYICONIDENTIFIER {
+        cbSize: std::mem::size_of::<NOTIFYICONIDENTIFIER>() as u32,
+        hWnd: hwnd,
+        uID: uid,
+        guidItem: zeroed(),
+    };
+    let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+    let ok = Shell_NotifyIconGetRect(&id, &mut r);
+    let (x, mut y) = if ok == 0 {
+        let mut p = POINT { x: 0, y: 0 };
+        GetCursorPos(&mut p);
+        (p.x - W + 24, p.y - H - 8)
+    } else {
+        (r.right - W, r.top - H - 8)
+    };
+    if y < 0 {
+        y = r.bottom + 8;
+    }
+    SetWindowPos(hwnd, HWND_TOPMOST, x.max(0), y.max(0), W, H, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    ShowWindow(hwnd, SW_SHOW);
+    SetForegroundWindow(hwnd);
+    app().visible = true;
+    InvalidateRect(hwnd, std::ptr::null(), 1);
+}
+
+unsafe fn hide_popup(hwnd: HWND) {
+    ShowWindow(hwnd, SW_HIDE);
+    app().visible = false;
+}
+
+fn hit(x: i32, y: i32) -> Option<usize> {
+    for (i, r) in rows_layout() {
+        if x >= r.left && x <= r.right && y >= r.top && y <= r.bottom {
+            return Some(i);
+        }
+    }
+    None
+}
+
+fn toggle_slot(i: usize) {
+    let mut a = app();
+    let id = CATALOG[i].id;
+    if let Some(p) = a.slots.iter().position(|s| s == id) {
+        if a.slots.len() == 1 {
+            return;
+        }
+        a.slots.remove(p);
+    } else if a.slots.len() < 2 {
+        a.slots.push(id.to_string());
+    } else {
+        return;
+    }
+    save_config(&a.slots);
+}
+
+// ---------- ventana ----------
+
+unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_CREATE => 0,
+        WM_PAINT => {
+            let mut ps: PAINTSTRUCT = zeroed();
+            BeginPaint(hwnd, &mut ps);
+            draw_popover(hwnd);
+            EndPaint(hwnd, &ps);
+            0
+        }
+        WM_MOUSEMOVE => {
+            let x = (lp & 0xffff) as i16 as i32;
+            let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            let h = hit(x, y);
+            let mut a = app();
+            if a.hover != h {
+                a.hover = h;
+                drop(a);
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_LBUTTONUP => {
+            let x = (lp & 0xffff) as i16 as i32;
+            let y = ((lp >> 16) & 0xffff) as i16 as i32;
+            if x >= W - 78 && x <= W - 12 && y >= H - 33 && y <= H - 11 {
+                REFRESH.store(true, Ordering::Relaxed);
+            } else if let Some(i) = hit(x, y) {
+                toggle_slot(i);
+                tray_update(hwnd);
+            }
+            InvalidateRect(hwnd, std::ptr::null(), 0);
+            0
+        }
+        WM_ACTIVATE => {
+            if (wp & 0xffff) as u32 == WA_INACTIVE {
+                hide_popup(hwnd);
+            }
+            0
+        }
+        WM_KEYDOWN => {
+            if wp == 0x1B {
+                hide_popup(hwnd);
+            }
+            0
+        }
+        TRAY_MSG => {
+            let ev = (lp & 0xffff) as u32;
+            if ev == WM_LBUTTONUP || ev == WM_RBUTTONUP {
+                let uid = 1;
+                if ev == WM_LBUTTONUP {
+                    if app().visible {
+                        hide_popup(hwnd);
+                    } else {
+                        show_popup(hwnd, uid);
+                    }
+                } else {
+                    let menu = CreatePopupMenu();
+                    let w1 = wide("actualizar");
+                    let w2 = wide("salir");
+                    AppendMenuW(menu, MF_STRING, MENU_UPDATE, w1.as_ptr());
+                    AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
+                    AppendMenuW(menu, MF_STRING, MENU_QUIT, w2.as_ptr());
+                    let mut p = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut p);
+                    SetForegroundWindow(hwnd);
+                    let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, p.x, p.y, 0, hwnd, std::ptr::null());
+                    DestroyMenu(menu);
+                    if cmd as usize == MENU_UPDATE {
+                        REFRESH.store(true, Ordering::Relaxed);
+                    } else if cmd as usize == MENU_QUIT {
+                        PostMessageW(hwnd, WM_CLOSE, 0, 0);
+                    }
+                }
+            }
+            0
+        }
+        DATA_MSG => {
+            tray_update(hwnd);
+            if app().visible {
+                InvalidateRect(hwnd, std::ptr::null(), 0);
+            }
+            0
+        }
+        WM_DESTROY => {
+            for uid in 1..=2u32 {
+                let d = tray_data(uid, hwnd, 0, "");
+                Shell_NotifyIconW(NIM_DELETE, &d);
+            }
+            PostQuitMessage(0);
+            0
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+fn main() {
+    unsafe {
+        SetProcessDPIAware();
+        let hinst = GetModuleHandleW(std::ptr::null());
+        let class = wide("cuotas-ia-bar");
+        let wc = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: hinst as _,
+            hIcon: std::ptr::null_mut(),
+            hCursor: LoadCursorW(std::ptr::null_mut(), IDC_ARROW),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class.as_ptr(),
+        };
+        RegisterClassW(&wc);
+
+        let title = wide("cuotas-ia");
+        let hwnd = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+            class.as_ptr(),
+            title.as_ptr(),
+            WS_POPUP,
+            0, 0, W, H,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            hinst as _,
+            std::ptr::null(),
+        );
+        HWND_POPUP.store(hwnd as isize, Ordering::Relaxed);
+        SetWindowLongW(hwnd, GWL_EXSTYLE, (WS_EX_TOOLWINDOW | WS_EX_TOPMOST) as i32);
+        let region = CreateRoundRectRgn(0, 0, W + 1, H + 1, 14, 14);
+        SetWindowRgn(hwnd, region, 1);
+
+        let first_run = config_path().map(|p| !p.exists()).unwrap_or(false);
+        let (tx, rx) = std::sync::mpsc::channel::<Msg>();
+        spawn_workers(tx);
+        tray_update(hwnd);
+        if first_run {
+            tray_hint(hwnd);
+        }
+
+        let mut msg: MSG = zeroed();
+        loop {
+            if PeekMessageW(&mut msg, std::ptr::null_mut(), 0, 0, PM_REMOVE) != 0 {
+                if msg.message == WM_QUIT {
+                    break;
+                }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            } else {
+                match rx.recv_timeout(Duration::from_millis(50)) {
+                    Ok(m) => {
+                        apply(m);
+                        PostMessageW(hwnd, DATA_MSG, 0, 0);
+                    }
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(_) => break,
+                }
+            }
+        }
+    }
 }
