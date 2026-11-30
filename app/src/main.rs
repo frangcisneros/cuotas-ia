@@ -35,6 +35,11 @@ const CATALOG: [Meta; 7] = [
 
 const W: f32 = 310.0;
 const POP_H: f32 = 296.0;
+/// Franja reservada a la izquierda de la bandeja: ahí vive el widget de música
+/// (Windows lo dibuja desde una ventana de FluentFlyout que ocupa toda la taskbar,
+/// así que no hay rect que consultar). La tira no puede entrar en esta franja.
+const RESERVA_BANDEJA: i32 = 400;
+const AIRE: i32 = 6;
 
 // palette de DESIGN.md
 const C_TEXT: Color32 = Color32::from_rgb(0xd9, 0xdf, 0xdb);
@@ -367,12 +372,69 @@ mod win {
         rect_of(tray_window()?)
     }
 
+    /// La tira no se activa ni aparece en Alt+Tab; sin esto el clic deja que la
+    /// taskbar se levante por encima.
     pub fn make_passive(hwnd: isize) {
         let h = hwnd as HWND;
-        let style = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) };
-        let next = style | WS_EX_NOACTIVATE as isize | WS_EX_TOOLWINDOW as isize;
-        if next != style {
-            unsafe { SetWindowLongPtrW(h, GWL_EXSTYLE, next) };
+        let style = unsafe { GetWindowLongPtrW(h, GWL_EXSTYLE) } as u32;
+        let want = (style | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) & !WS_EX_APPWINDOW;
+        if want == style {
+            return;
+        }
+        unsafe {
+            SetWindowLongPtrW(h, GWL_EXSTYLE, want as isize);
+            SetWindowPos(
+                h,
+                std::ptr::null_mut(),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    /// La taskbar es topmost y se sube sola cuando la tocás: si quedó por encima,
+    /// se la vuelve a pasar abajo.
+    pub fn keep_on_top(hwnd: isize) {
+        let h = hwnd as HWND;
+        let bar = {
+            let class = wide("Shell_TrayWnd");
+            unsafe { FindWindowW(class.as_ptr(), std::ptr::null()) }
+        };
+        if bar.is_null() {
+            return;
+        }
+        let above = unsafe { GetWindow(h, GW_HWNDPREV) };
+        let taskbar_above = !above.is_null() && (above == bar || unsafe { IsChild(bar, above) } != 0);
+        if taskbar_above {
+            unsafe {
+                SetWindowPos(
+                    h,
+                    HWND_TOPMOST,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+        }
+    }
+
+    /// La taskbar también es topmost: hay que volver a ganarle el z-order.
+    pub fn raise(hwnd: isize) {
+        unsafe {
+            SetWindowPos(
+                hwnd as HWND,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 
@@ -517,6 +579,9 @@ impl App {
             }
         }
         let Some(hwnd) = self.hwnd else { return };
+        HWND.store(hwnd, Ordering::Relaxed);
+        win::make_passive(hwnd);
+        win::raise(hwnd);
         let Some((left, top, right, bottom)) = win::tray_rect() else { return };
         if self.dragging {
             return;
@@ -531,9 +596,11 @@ impl App {
             let w = inner_w + self.frame_w;
             let h = inner_h + self.frame_h;
             // la tira va justo a la izquierda de la bandeja; si no entra, al borde
+            // techo duro: nunca a la derecha de la franja reservada
+            let limit = (left - RESERVA_BANDEJA - w - AIRE).clamp(0, (right - w).max(0));
             let x = match self.dx {
-                Some(dx) => (left + dx).clamp(0, (right - w).max(0)),
-                None => (left - w - 6).max(0),
+                Some(dx) => (left + dx).clamp(0, limit),
+                None => limit,
             };
             let target = (x, bottom - h, w, h);
             if self.placed != Some(target) {
@@ -593,6 +660,13 @@ impl eframe::App for App {
                 self.draw_strip(ui, strip);
             });
 
+        if self.dragging && !ctx.input(|i| i.pointer.any_down()) {
+            self.dragging = false;
+            self.drag = None;
+            self.placed = None;
+            save_config(&self.slots, self.dx);
+        }
+
         // cerrar al dejar de apuntar al panel
         let inside = ctx
             .input(|i| i.pointer.hover_pos())
@@ -638,7 +712,8 @@ impl App {
                 (self.drag, win::cursor_pos(), win::tray_rect(), self.placed)
             {
                 let (_, y, w, h) = placed;
-                let x = (win_x + (cx - start_cx)).clamp(0, (right - w).max(0));
+                let limit = (left - RESERVA_BANDEJA - w - AIRE).clamp(0, (right - w).max(0));
+                let x = (win_x + (cx - start_cx)).clamp(0, limit);
                 if let Some(hwnd) = self.hwnd {
                     win::place(hwnd, x, y, w, h);
                     self.placed = Some((x, y, w, h));
@@ -962,7 +1037,19 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+static HWND: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
 fn main() -> eframe::Result<()> {
+    // vigilante de z-order: no toca la UI para no gastar repintados
+    std::thread::spawn(|| loop {
+        let h = HWND.load(Ordering::Relaxed);
+        if h != 0 {
+            win::make_passive(h);
+            win::keep_on_top(h);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    });
+
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("cuotas-ia-bar")
