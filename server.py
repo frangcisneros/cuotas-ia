@@ -1,24 +1,21 @@
 #!/usr/bin/env python3
-"""Cuotas IA — panel local de cuota de Codex, Antigravity y OpenCode Go.
+"""Cuotas IA — panel local de cuota de Antigravity y OpenCode Go.
 
-Tres fuentes, ninguna gasta cuota:
+Dos fuentes, ninguna gasta cuota:
 
-  Codex         codex app-server (stdio, JSON-RPC)
-                -> account/rateLimits/read  -> usedPercent, ventana, resetsAt, plan
   Antigravity   agy --print "/quota"        -> TSV de 4 filas (semanal y 5 h)
   OpenCode Go   GET opencode.ai/zen/go/v1/usage -> rolling (5 h), weekly, monthly
 
 La credencial de OpenCode Go se lee de la base local de OpenCode
 (credential/integration_id = 'opencode'), la misma que guarda /connect.
 
-Todas tardan (agy ~22 s, app-server ~10 s). Se consultan bajo demanda
-(actualización manual). El HTTP solo sirve el snapshot en memoria.
+Ambas tardan (agy ~22 s). Se consultan bajo demanda (actualización manual).
+El HTTP solo sirve el snapshot en memoria.
 
     python server.py            # 127.0.0.1:8765
     python server.py --port N
 """
 
-import glob
 import json
 import os
 import sqlite3
@@ -40,127 +37,6 @@ AGY = os.path.expandvars(r"%LOCALAPPDATA%\agy\bin\agy.exe")
 OPENCODE_DB = os.path.expandvars(r"%USERPROFILE%\.local\share\opencode\opencode.db")
 OPENCODE_USAGE_URL = "https://opencode.ai/zen/go/v1/usage"
 USER_AGENT = "cuotas-ia/1.0"
-
-# El binario de Codex vive en un directorio con hash que cambia con cada update,
-# así que se resuelve por patrón, con el plugin host como respaldo.
-CODEX_PATTERNS = (
-    os.path.expandvars(r"%LOCALAPPDATA%\OpenAI\Codex\bin\*\codex.exe"),
-    os.path.expandvars(r"%USERPROFILE%\.codex\plugins\.plugin-appserver\codex.exe"),
-)
-
-
-def find_codex():
-    for pattern in CODEX_PATTERNS:
-        hits = sorted(glob.glob(pattern), key=os.path.getmtime, reverse=True)
-        if hits:
-            return hits[0]
-    return None
-
-
-# --------------------------------------------------------------------------
-# Codex: app-server por stdio
-# --------------------------------------------------------------------------
-
-def _rpc(exe, requests, timeout=60):
-    """Levanta `codex app-server`, manda los requests y devuelve {id: result}."""
-    proc = subprocess.Popen(
-        [exe, "app-server"],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        text=True, encoding="utf-8", errors="replace", cwd=BASE,
-        creationflags=NO_WINDOW,
-    )
-    results = {}
-    want = {r["id"] for r in requests}
-    errors = []
-    lock = threading.Lock()
-
-    def pump():
-        for raw in proc.stdout:
-            try:
-                msg = json.loads(raw)
-            except ValueError:
-                continue
-            with lock:
-                if "id" in msg and msg["id"] in want:
-                    if "error" in msg:
-                        errors.append(msg["error"])
-                    else:
-                        results[msg["id"]] = msg.get("result")
-
-    reader = threading.Thread(target=pump, daemon=True)
-    reader.start()
-
-    try:
-        for req in requests:
-            proc.stdin.write(json.dumps(req) + "\n")
-            proc.stdin.flush()
-            if req["id"] == 1:
-                # sin initialize el resto se descarta en silencio
-                _wait_for(lambda: 1 in results, 15)
-        _wait_for(lambda: len(results) + len(errors) >= len(want), timeout)
-    finally:
-        try:
-            proc.stdin.close()
-        except OSError:
-            pass
-        proc.terminate()
-        try:
-            proc.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-
-    if errors:
-        raise RuntimeError("app-server devolvió error: %s" % errors[0])
-    missing = want - set(results)
-    if missing:
-        raise RuntimeError("sin respuesta de los request %s" % sorted(missing))
-    return results
-
-
-def _wait_for(cond, timeout):
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        if cond():
-            return True
-        time.sleep(0.1)
-    return False
-
-
-def codex_quota():
-    exe = find_codex()
-    if not exe:
-        raise RuntimeError("no se encontró codex.exe")
-
-    res = _rpc(exe, [
-        {"jsonrpc": "2.0", "id": 1, "method": "initialize",
-         "params": {"clientInfo": {"name": "cuotas-ia", "title": "cuotas-ia", "version": "1.0"}}},
-        {"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read", "params": {}},
-    ], timeout=FETCH_TIMEOUT)
-
-    limits = res[2] or {}
-    root = limits.get("rateLimits") or {}
-    primary = root.get("primary") or {}
-
-    out = {
-        "used_percent": primary.get("usedPercent"),
-        "window_minutes": primary.get("windowDurationMins"),
-        "resets_at": primary.get("resetsAt"),
-        "plan_type": root.get("planType"),
-        "reached_type": root.get("rateLimitReachedType"),
-        "spend_control_reached": root.get("spendControlReached"),
-        "account_id": limits.get("accountId"),
-    }
-
-    credits = limits.get("rateLimitResetCredits") or {}
-    out["reset_credits"] = {
-        "available_count": credits.get("availableCount"),
-        "credits": [
-            {k: c.get(k) for k in ("title", "description", "status", "expiresAt", "grantedAt")}
-            for c in (credits.get("credits") or [])
-        ],
-    }
-    return out
-
 
 # --------------------------------------------------------------------------
 # Antigravity: agy --print "/quota"
@@ -288,7 +164,6 @@ def opencode_quota():
 # --------------------------------------------------------------------------
 
 STATE = {
-    "codex": None, "codex_error": None,
     "antigravity": None, "antigravity_error": None,
     "opencode": None, "opencode_error": None,
     "updated_at": None, "refreshing": False,
@@ -314,7 +189,6 @@ def refresh():
         STATE["refreshing"] = True
     try:
         threads = [
-            threading.Thread(target=_run, args=("codex", codex_quota), daemon=True),
             threading.Thread(target=_run, args=("antigravity", antigravity_quota), daemon=True),
             threading.Thread(target=_run, args=("opencode", opencode_quota), daemon=True),
         ]
@@ -413,7 +287,6 @@ def main():
 
     srv = ThreadingHTTPServer((HOST, PORT), Handler)
     print("Cuotas IA -> http://%s:%d/" % (HOST, PORT))
-    print("  codex.exe  %s" % (find_codex() or "NO ENCONTRADO"))
     print("  agy.exe    %s" % (AGY if os.path.exists(AGY) else "NO ENCONTRADO"))
     print("  opencode   %s" % (OPENCODE_DB if os.path.exists(OPENCODE_DB) else "NO ENCONTRADO"))
     try:

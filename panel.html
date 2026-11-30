@@ -144,22 +144,13 @@ h1{
 
 main{
   display:grid;
-  grid-template-columns:1.45fr 1fr;
+  grid-template-columns:1fr 1fr;
   gap:0 30px;
   margin-top:26px;
   align-items:start;
 }
 
 section{min-width:0}
-
-/* columna izquierda: codex arriba, opencode go aprovecha el espacio libre */
-.col{min-width:0}
-
-#opencode{
-  margin-top:34px;
-  padding-top:24px;
-  border-top:1px solid var(--line);
-}
 
 h2{
   display:flex;
@@ -226,65 +217,6 @@ h3{
   color:var(--text-dim);
 }
 
-/* ---------------- lectura principal ---------------- */
-
-.readout{
-  display:flex;
-  align-items:flex-end;
-  gap:22px;
-  flex-wrap:wrap;
-}
-
-.figure{
-  font-size:clamp(3rem,7.5vw,5.2rem);
-  font-weight:700;
-  letter-spacing:-0.045em;
-  line-height:.86;
-}
-.figure small{
-  font-size:.3em;
-  font-weight:400;
-  letter-spacing:0;
-  color:var(--text-dim);
-  margin-left:.14em;
-}
-
-.figure-meta{
-  padding-bottom:6px;
-  color:var(--text-dim);
-  font-size:13px;
-  line-height:1.7;
-}
-.figure-meta span{display:block}
-.figure-meta b{color:var(--text);font-weight:400}
-
-.meter{
-  margin-top:20px;
-  height:14px;
-  background:var(--track);
-  border:1px solid var(--line);
-  border-radius:2px;
-  overflow:hidden;
-  position:relative;
-}
-.meter i{
-  display:block;
-  height:100%;
-  width:0;
-  background:var(--ok);
-  transform-origin:left center;
-  transform:scaleX(0);
-  transition:transform .85s cubic-bezier(.16,1,.3,1);
-}
-.meter-scale{
-  display:flex;
-  justify-content:space-between;
-  margin-top:7px;
-  font-size:11.5px;
-  color:var(--text-dim);
-  letter-spacing:.04em;
-}
-
 /* ---------------- filas de datos ---------------- */
 
 .rows{margin-top:6px}
@@ -310,8 +242,8 @@ h3{
   margin-top:2px;
 }
 /* aviso de cuota por vencer: solo en ventanas semanales y mensuales */
-.row-sub.soon,.figure-meta .soon{color:var(--warn)}
-.row-sub.soon b,.figure-meta .soon b{color:var(--warn)}
+.row-sub.soon{color:var(--warn)}
+.row-sub.soon b{color:var(--warn)}
 .nudge-mark{
   display:inline-block;
   margin-right:7px;
@@ -341,32 +273,6 @@ h3{
   transform:scaleX(0);
   transition:transform .85s cubic-bezier(.16,1,.3,1);
 }
-
-/* ---------------- crédito ---------------- */
-
-.credit{
-  margin-top:14px;
-  padding:14px 16px;
-  background:var(--surface);
-  border:1px solid var(--line);
-  border-radius:3px;
-}
-.credit .credit-title{
-  font-size:13.5px;
-  font-weight:700;
-}
-.credit .credit-desc{
-  margin-top:5px;
-  font-size:12.5px;
-  color:var(--text-dim);
-  line-height:1.65;
-}
-.credit .credit-exp{
-  margin-top:9px;
-  font-size:12px;
-  color:var(--text-dim);
-}
-.credit .credit-exp b{color:var(--warn);font-weight:400}
 
 /* ---------------- errores y vacío ---------------- */
 
@@ -454,13 +360,7 @@ footer .cmd{color:var(--text)}
   header{gap:6px 14px}
   .head-meta{flex-basis:100%;order:3}
   .btn{order:2}
-  .figure{font-size:2.7rem}
-  .meter{margin-top:14px;height:11px}
-  .meter-scale{margin-top:5px}
-  .readout{gap:14px}
-  .figure-meta{font-size:12px;line-height:1.6}
   .row{padding:8px 0}
-  .credit-desc{display:none}
 }
 </style>
 </head>
@@ -472,11 +372,11 @@ chica que esta categoría siempre entrega.
 OWN-WORLD: fondo #0c0e0d plano sin glow ni gradientes, JetBrains Mono self-hosted como única
 cara, secciones delimitadas por reglas de 1px, color solo en dato (verde/ámbar/rojo según
 umbral), barra de progreso como relleno sólido sobre pista #1b201e.
-STORY: Francisco abre la pestaña, lee el % restante de Codex, de OpenCode Go y de Antigravity, ve cuándo
+STORY: Francisco abre la pestaña, lee el % restante de OpenCode Go y de Antigravity, ve cuándo
 resetea y cierra; nunca interactúa salvo el botón actualizar.
-FIRST VIEWPORT: cabecera "Cuotas IA" + estado en vivo; a la izquierda la lectura grande de
-Codex con su barra y debajo OpenCode Go (5 h, semanal y mensual); a la derecha Antigravity
-(Gemini y Claude/GPT, semanal y 5 h). La status line con edad y caret queda visible al pie.
+FIRST VIEWPORT: cabecera "Cuotas IA" + estado en vivo; a la izquierda OpenCode Go
+(5 h, semanal y mensual) y a la derecha Antigravity (Gemini y Claude/GPT, semanal y 5 h),
+las dos columnas parejas. La status line con edad y caret queda visible al pie.
 FORM: terminal oscuro, dirección fijada por el usuario; no hubo concept roll ni seed key.
 FINISH: unreviewed and undocumented is unfinished; this build ends with the finish review, the
 verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
@@ -495,27 +395,14 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
 
   <main>
 
-    <div class="col">
+    <!-- ============ OPENCODE GO ============ -->
+    <section id="opencode" aria-labelledby="h-oc">
+      <h2 id="h-oc"><span class="hname">opencode go</span> <span class="tag" id="oc-plan"></span></h2>
 
-      <!-- ============ CODEX ============ -->
-      <section id="codex" aria-labelledby="h-codex">
-        <h2 id="h-codex">codex <span class="tag" id="codex-plan"></span></h2>
-
-        <div id="codex-body">
-          <div class="empty">consultando <code>account/rateLimits/read</code>…</div>
-        </div>
-      </section>
-
-      <!-- ============ OPENCODE GO ============ -->
-      <section id="opencode" aria-labelledby="h-oc">
-        <h2 id="h-oc"><span class="hname">opencode go</span> <span class="tag" id="oc-plan"></span></h2>
-
-        <div id="oc-body">
-          <div class="empty">consultando <code>zen/go/v1/usage</code>…</div>
-        </div>
-      </section>
-
-    </div>
+      <div id="oc-body">
+        <div class="empty">consultando <code>zen/go/v1/usage</code>…</div>
+      </div>
+    </section>
 
     <!-- ============ ANTIGRAVITY ============ -->
     <section id="antigravity" aria-labelledby="h-agy">
@@ -544,11 +431,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     return String(s).replace(/[&<>"]/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c];
     });
-  }
-
-  function num(n) {
-    if (n === null || n === undefined) return "—";
-    return Number(n).toLocaleString("es-AR");
   }
 
   function pct(n) {
@@ -605,11 +487,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     return { seconds: null, nudge: false };
   }
 
-  function codexWindowInfo(minutes) {
-    if (!minutes) return { seconds: null, nudge: false };
-    return { seconds: minutes * 60, nudge: minutes >= 6 * 1440 };
-  }
-
   /* true en el último 20 % de la ventana si todavía queda cuota para gastar */
   function isSoon(remaining, resetsAt, info) {
     if (!info || !info.nudge || !info.seconds) return false;
@@ -622,12 +499,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
 
   function soonSources(s) {
     var found = [];
-    var c = s.codex;
-    if (c && c.used_percent !== null && c.used_percent !== undefined) {
-      if (isSoon(100 - c.used_percent, c.resets_at, codexWindowInfo(c.window_minutes))) {
-        found.push("codex");
-      }
-    }
     (s.antigravity || []).forEach(function (r) {
       if (isSoon(r.remaining, r.resets_at, windowInfo(r.window))) { found.push("antigravity"); }
     });
@@ -651,19 +522,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     if (remaining >= 60) return "var(--ok)";
     if (remaining >= 30) return "var(--warn)";
     return "var(--bad)";
-  }
-
-  function windowLabel(minutes) {
-    if (!minutes) return "ventana";
-    if (minutes % 1440 === 0) {
-      var d = minutes / 1440;
-      return "ventana de " + d + (d === 1 ? " día" : " días");
-    }
-    if (minutes % 60 === 0) {
-      var h = minutes / 60;
-      return "ventana de " + h + (h === 1 ? " hora" : " horas");
-    }
-    return "ventana de " + minutes + " min";
   }
 
   /* los rótulos vienen en inglés del TSV de agy */
@@ -718,84 +576,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     void el.offsetWidth;                       /* fija el valor inicial sin animar */
     el.style.transition = "";
     el.style.transform = "scaleX(1)";
-  }
-
-  /* ---------------- codex ---------------- */
-
-  function renderCodex(c, err) {
-    var box = $("codex-body");
-    var plan = $("codex-plan");
-
-    if (err && !c) {
-      plan.textContent = "";
-      box.innerHTML =
-        '<div class="state-box err"><span class="state-title">sin respuesta de Codex</span>' +
-        "<code>" + esc(err) + "</code><br>El app-server local no contestó. " +
-        "Abrí Codex Desktop una vez y volvé a refrescar.</div>";
-      return;
-    }
-    if (!c) { return; }
-
-    var remaining = c.used_percent === null || c.used_percent === undefined
-      ? null : 100 - c.used_percent;
-    var cxSoon = isSoon(remaining, c.resets_at, codexWindowInfo(c.window_minutes));
-
-    plan.textContent = "";
-
-    var html = "";
-
-    html +=
-      '<div class="group">' +
-        '<div class="readout">' +
-          '<div class="figure" id="cx-fig" style="color:' + tone(remaining) + '">' +
-            (remaining === null ? "—" : Math.round(remaining)) +
-            "<small>% restante</small>" +
-          "</div>" +
-          '<div class="figure-meta">' +
-            "<span>" + windowLabel(c.window_minutes) + "</span>" +
-            "<span>resetea <b>" + when(c.resets_at) + "</b></span>" +
-            "<span" + (cxSoon ? ' class="soon"' : "") + ">" +
-              (cxSoon ? '<span class="nudge-mark" aria-hidden="true">●</span>usá la cuota · ' : "") +
-              "faltan <b>" + untilReset(c.resets_at) + "</b></span>" +
-            "<span>usado <b>" + pct(c.used_percent) + "</b></span>" +
-          "</div>" +
-        "</div>" +
-        '<div class="meter" role="img" aria-label="' +
-          (remaining === null ? "sin dato" : remaining + " por ciento restante") + '">' +
-          '<i id="cx-meter" style="background:' + tone(remaining) + '"></i>' +
-        "</div>" +
-        '<div class="meter-scale"><span>0</span><span>50</span><span>100</span></div>' +
-      "</div>";
-
-    /* crédito y datos de cuenta: van en la columna de codex */
-    var rc = c.reset_credits || {};
-    if (rc.available_count > 0) {
-      var first = (rc.credits || [])[0] || {};
-      html += '<div class="group"><div class="credit">' +
-        '<div class="credit-title">' + num(rc.available_count) + " × " +
-          esc(first.title || "reset de cuota") + "</div>" +
-        '<div class="credit-desc">' + esc(first.description || "") + "</div>" +
-        '<div class="credit-exp">vence <b>' + when(first.expiresAt) + "</b></div>" +
-        "</div></div>";
-    }
-
-    var pairs = [
-      ["plan", c.plan_type || "sin dato"],
-      ["cuenta", c.account_id ? c.account_id.slice(0, 8) : "sin dato"],
-      ["límite", c.reached_type || "sin alcanzar"]
-    ];
-    if (c.spend_control_reached) { pairs.push(["control de gasto", "alcanzado"]); }
-    html += '<div class="group"><h3>cuenta</h3><dl class="facts">' +
-      pairs.map(function (p) {
-        return "<div><dt>" + esc(p[0]) + "</dt><dd>" + esc(p[1]) + "</dd></div>";
-      }).join("") + "</dl></div>";
-
-    if (err) {
-      html += '<p class="empty" role="status">No se pudo actualizar Codex; se muestra la última lectura.</p>';
-    }
-
-    box.innerHTML = html;
-    fill($("cx-meter"), remaining === null ? 0 : remaining);
   }
 
   /* ---------------- antigravity ---------------- */
@@ -877,7 +657,9 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     oc.rows.forEach(function (r) {
       var key = "oc-" + r.window;
       var color = tone(r.remaining);
-      var soon = isSoon(r.remaining, r.resets_at, windowInfo(r.window));
+      /* la semanal de OpenCode no avisa; solo queda la de la mensual */
+      var soon = r.window !== "semanal" &&
+        isSoon(r.remaining, r.resets_at, windowInfo(r.window));
       html +=
         '<div class="row">' +
           '<span class="row-label">' + esc(r.window) +
@@ -933,13 +715,12 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     var btn = $("refresh");
     var nudge = $("head-nudge");
 
-    var cxErr = s.codex_error;
     var agErr = s.antigravity_error;
     var ocErr = s.opencode_error;
-    var noData = !s.codex && !s.antigravity && !s.opencode;
+    var noData = !s.antigravity && !s.opencode;
     var isRefreshing = busy || s.refreshing;
 
-    dot.className = "dot " + (noData || isRefreshing ? "busy" : (cxErr || agErr || ocErr ? "down" : "live"));
+    dot.className = "dot " + (noData || isRefreshing ? "busy" : (agErr || ocErr ? "down" : "live"));
 
     if (isRefreshing) {
       head.textContent = "actualizando fuentes…";
@@ -950,7 +731,6 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
     } else if (cxErr || agErr || ocErr) {
       head.textContent = "parcial";
       var missing = [
-        cxErr && (s.codex ? "Codex con dato anterior" : "Codex sin responder"),
         agErr && (s.antigravity ? "Antigravity con dato anterior" : "Antigravity sin responder"),
         ocErr && (s.opencode ? "OpenCode Go con dato anterior" : "OpenCode Go sin responder")
       ].filter(Boolean);
@@ -979,7 +759,7 @@ verdict, DESIGN.md, and every shipping raster carrying its provenance. -->
 
   function render(s) {
     paintHeader(s);
-    renderCodex(s.codex, s.codex_error);
+
     renderAgy(s.antigravity, s.antigravity_error);
     renderOpenCode(s.opencode, s.opencode_error);
   }
