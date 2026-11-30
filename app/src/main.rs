@@ -2,7 +2,7 @@
 
 use std::mem::zeroed;
 use std::ptr::null;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -89,11 +89,17 @@ struct App {
     visible: bool,
     /// qué ícono se está configurando (0 o 1)
     editing: usize,
+    /// cuándo se pidió actualizar, para mostrar "actualizando…"
+    refreshing: Option<Instant>,
+    /// respuestas que faltan para terminar el refresco manual
+    pending: u8,
 }
 
 static APP: OnceLock<Mutex<App>> = OnceLock::new();
 static HWND_POPUP: AtomicIsize = AtomicIsize::new(0);
-static REFRESH: AtomicBool = AtomicBool::new(false);
+/// Generación de "actualizar ahora": cada pedido la incrementa y los dos workers
+/// comparan contra la última que vieron.
+static REFRESH: AtomicU64 = AtomicU64::new(0);
 
 fn app() -> std::sync::MutexGuard<'static, App> {
     APP.get_or_init(|| {
@@ -105,6 +111,8 @@ fn app() -> std::sync::MutexGuard<'static, App> {
             hover: None,
             visible: false,
             editing: 0,
+            refreshing: None,
+            pending: 0,
         })
     }).lock().unwrap()
 }
@@ -271,30 +279,42 @@ fn antigravity() -> Result<Vec<Row>, String> {
 
 fn spawn_workers(tx: std::sync::mpsc::Sender<Msg>) {
     let tx2 = tx.clone();
-    std::thread::spawn(move || loop {
-        let res = opencode();
-        if tx.send(Msg::Oc(res)).is_err() {
-            return;
-        }
-        for _ in 0..60 {
-            std::thread::sleep(Duration::from_secs(1));
-            if REFRESH.load(Ordering::Relaxed) {
-                break;
+    std::thread::spawn(move || {
+        let mut last = Instant::now() - Duration::from_secs(9_000);
+        let mut seen = 0u64;
+        loop {
+            let gen = REFRESH.load(Ordering::Relaxed);
+            if gen != seen || last.elapsed() >= Duration::from_secs(60) {
+                seen = gen;
+                let res = opencode();
+                last = Instant::now();
+                if tx.send(Msg::Oc(res)).is_err() {
+                    return;
+                }
             }
+            std::thread::sleep(Duration::from_millis(500));
         }
     });
     std::thread::spawn(move || {
         let mut last = Instant::now() - Duration::from_secs(9_000);
+        let mut seen = 0u64;
         loop {
             let on = app().slots.iter().any(|s| s.starts_with("ag-"));
-            if on && last.elapsed() >= Duration::from_secs(600) {
-                let res = antigravity();
-                last = Instant::now();
-                if tx2.send(Msg::Agy(res)).is_err() {
-                    return;
+            let gen = REFRESH.load(Ordering::Relaxed);
+            if on {
+                if gen != seen || last.elapsed() >= Duration::from_secs(600) {
+                    seen = gen;
+                    let res = antigravity();
+                    last = Instant::now();
+                    if tx2.send(Msg::Agy(res)).is_err() {
+                        return;
+                    }
                 }
+            } else {
+                // si no está en uso, un pedido de refresco no queda pendiente
+                seen = gen;
             }
-            std::thread::sleep(Duration::from_secs(1));
+            std::thread::sleep(Duration::from_millis(500));
         }
     });
 }
@@ -314,8 +334,16 @@ fn apply(msg: Msg) {
             }
             a.error = None;
             a.updated = Some(SystemTime::now());
+            a.pending = a.pending.saturating_sub(1);
+            if a.pending == 0 {
+                a.refreshing = None;
+            }
         }
-        Err(e) => a.error = Some(e),
+        Err(e) => {
+            a.error = Some(e);
+            a.pending = 0;
+            a.refreshing = None;
+        }
     }
 }
 
@@ -567,6 +595,10 @@ fn rows_layout() -> Vec<(usize, RECT)> {
     out
 }
 
+fn btn_rect() -> RECT {
+    RECT { left: W - 78, top: H - 29, right: W - 12, bottom: H - 7 }
+}
+
 unsafe fn draw_popover(hwnd: HWND) {
     let a = app();
     let hdc = GetDC(hwnd);
@@ -645,16 +677,25 @@ unsafe fn draw_popover(hwnd: HWND) {
     }
 
     fill(hdc, RECT { left: 0, top: H - 34, right: W, bottom: H - 33 }, C_LINE);
-    let status = match &a.error {
-        Some(e) => e.clone(),
-        None => format!("actualizado {}", ago(a.updated)),
+    let busy = a
+        .refreshing
+        .map(|t| t.elapsed() < Duration::from_secs(40))
+        .unwrap_or(false);
+    let status = if busy {
+        "actualizando…".to_string()
+    } else {
+        match &a.error {
+            Some(e) => e.clone(),
+            None => format!("actualizado {}", ago(a.updated)),
+        }
     };
     text(hdc, &status, RECT { left: 13, top: H - 28, right: W - 86, bottom: H - 8 },
          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
          if a.error.is_some() { C_WARN } else { C_DIMT }, f10);
-    let btn = RECT { left: W - 78, top: H - 29, right: W - 12, bottom: H - 7 };
+    let btn = btn_rect();
     fill(hdc, btn, C_BTN);
-    text(hdc, "actualizar", btn, DT_CENTER | DT_VCENTER | DT_SINGLELINE, C_TEXT, f10);
+    text(hdc, "actualizar", btn, DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+         if busy { C_DIMT } else { C_TEXT }, f10);
 
     ReleaseDC(hwnd, hdc);
 }
@@ -727,8 +768,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
         WM_LBUTTONUP => {
             let x = (lp & 0xffff) as i16 as i32;
             let y = ((lp >> 16) & 0xffff) as i16 as i32;
-            if x >= W - 78 && x <= W - 12 && y >= H - 33 && y <= H - 11 {
-                REFRESH.store(true, Ordering::Relaxed);
+            let b = btn_rect();
+            if x >= b.left && x <= b.right && y >= b.top && y <= b.bottom {
+                REFRESH.fetch_add(1, Ordering::Relaxed);
+                {
+                    let mut a = app();
+                    a.pending = if a.slots.iter().any(|s| s.starts_with("ag-")) { 2 } else { 1 };
+                    a.refreshing = Some(Instant::now());
+                }
+                InvalidateRect(hwnd, std::ptr::null(), 0);
             } else if let Some(i) = hit(x, y) {
                 {
                     let mut a = app();
@@ -781,7 +829,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                     let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, p.x, p.y, 0, hwnd, std::ptr::null());
                     DestroyMenu(menu);
                     if cmd as usize == MENU_UPDATE {
-                        REFRESH.store(true, Ordering::Relaxed);
+                        REFRESH.fetch_add(1, Ordering::Relaxed);
                     } else if cmd as usize == MENU_QUIT {
                         PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     }
