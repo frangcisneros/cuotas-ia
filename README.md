@@ -36,6 +36,9 @@ cd app
 cargo run --release
 ```
 
+Para sumar un proveedor nuevo (otra API de cuota), los pasos están en
+[`app/AGREGAR-PROVEEDOR.md`](app/AGREGAR-PROVEEDOR.md).
+
 ## Correr (panel web)
 
 Doble clic en `toggle.bat`: si el server está apagado lo prende en segundo plano
