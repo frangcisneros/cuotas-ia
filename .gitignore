@@ -4,3 +4,4 @@ server.err.log
 work-8766*.log
 __pycache__/
 *.pyc
+app/target/

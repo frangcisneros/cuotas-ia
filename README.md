@@ -4,7 +4,33 @@ Panel local en `http://127.0.0.1:8765/` con la cuota de IA que queda en
 Antigravity y OpenCode Go. Reconstrucción del panel que se perdió con la
 reinstalación de Windows del 26/09/2026.
 
-## Correr
+## App en la barra (Rust)
+
+`app/` es la versión nativa: vive al lado de la bandeja, sin navegador y sin consola.
+
+- Doble clic en `app\install.bat`: compila, copia el exe a
+  `%LOCALAPPDATA%\cuotas-ia-bar\` y lo deja arrancando solo al iniciar sesión.
+- **Clic en la tira**: abre el selector con los 7 límites (3 de OpenCode Go, 4 de
+  Antigravity). Máximo 2; el resto queda deshabilitado.
+- **Arrastrá la tira** para correrla a lo largo de la taskbar. La posición queda
+  guardada y sobrevive al reinicio.
+- Se cierra sola 2 s después de sacar el mouse.
+
+Config: `%APPDATA%\cuotas-ia-bar\config.json` (límites elegidos y posición `dx`).
+Para desinstalarla: borrar el `.vbs` de la carpeta Startup y la carpeta
+`%LOCALAPPDATA%\cuotas-ia-bar\`.
+
+Refresco: OpenCode Go cada 60 s; Antigravity cada 10 min y **solo si hay un límite
+de Antigravity entre los dos elegidos** (si no, `agy.exe` no se ejecuta nunca).
+Ninguna consulta gasta cuota. En reposo redibuja cada 30 s: ~0 % de CPU y ~75 MB de
+memoria privada.
+
+```
+cd app
+cargo run --release
+```
+
+## Correr (panel web)
 
 Doble clic en `toggle.bat`: si el server está apagado lo prende en segundo plano
 (ventana oculta) y si está corriendo lo apaga. También levanta y abre la pestaña
@@ -73,6 +99,7 @@ se pudo actualizar. La otra fuente sigue mostrándose.
 - `server.py` — server HTTP + los dos fetchers. Solo stdlib.
 - `panel.html` — la interfaz.
 - `assets/*.woff2` — JetBrains Mono, servida desde disco.
-- `start.bat` — levanta y abre la pestaña.
+- `app/` — la tira nativa en Rust (egui) + `install.bat`.
+- `start.bat` — levanta y abre la pestaña del panel web.
 - `toggle.bat` — prende el server en segundo plano o lo apaga si ya está corriendo.
 - `autostart.bat` — escribe el `.vbs` de la carpeta Startup (arranque al iniciar sesión).
