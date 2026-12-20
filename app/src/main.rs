@@ -246,6 +246,9 @@ fn antigravity() -> Result<Vec<Row>, String> {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let out = std::process::Command::new(&exe)
         .args(["--print", "/quota"])
+        // sin esto agy lanza "--bg-updater" -> "--version", que pide consola propia
+        // y muestra una ventana cada 20 minutos
+        .env("AGY_CLI_DISABLE_AUTO_UPDATE", "true")
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("no se pudo correr agy: {e}"))?;
