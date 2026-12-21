@@ -23,10 +23,10 @@ exit /b 1
 :ok
 set "VBS=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\cuotas-ia-bar.vbs"
 > "%VBS%" echo Set sh = CreateObject("WScript.Shell")
->>"%VBS%" echo sh.Run """%DEST%\cuotas-ia-bar.exe""", 0, False
+>>"%VBS%" echo sh.Run "%DEST%\cuotas-ia-bar.exe", 0, False
 
 start "" "%DEST%\cuotas-ia-bar.exe"
 echo.
-echo Listo: la tira queda al lado de la bandeja y arranca sola al iniciar sesion.
+echo Listo: los iconos quedan en la bandeja y arrancan solos al iniciar sesion.
 echo Para desinstalarla: borrar "%VBS%" y "%DEST%".
 pause

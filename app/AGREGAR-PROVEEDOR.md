@@ -1,7 +1,7 @@
 # Cómo sumar otro proveedor
 
 La app tiene un catálogo fijo de límites y un fetcher por fuente. Sumar un proveedor
-son cinco lugares en `app/src/main.rs`, todos marcados abajo. El ejemplo agrega
+son estos lugares en `app/src/main.rs`, todos marcados abajo. El ejemplo agrega
 "DeepSeek" con una ventana semanal.
 
 ## 0. La regla de oro
@@ -21,20 +21,27 @@ enum Src {
 }
 ```
 
-Y su color en `icon_for`, donde se decide cómo se dibuja el ícono:
+Y su color en `icon_for`, dentro del `match src` que decide el color de cada
+submuestra del anillo (el alfa se calcula por cobertura; el color va recto):
 
 ```rust
 let (col, alpha) = match src {
-    Src::Oc => (WHITE, ...),
-    Src::Agy => { /* cuatro colores de Google por cuadrante */ }
-    Src::Ds => ([0.35, 0.55, 1.0], ...), // RGB 0..1
+    Src::Oc => (
+        if onboard { WHITE } else { spent_oc },
+        if onboard { 1.0 } else { DIM_OC },
+    ),
+    Src::Agy => {
+        let q = (a / 90.0) as usize % 4;
+        (GOOGLE[q], if onboard { 1.0 } else { DIM })
+    }
+    Src::Ds => ([0.35, 0.55, 1.0], if onboard { 1.0 } else { DIM }), // RGB 0..1
 };
 ```
 
 Si querés un ícono multicolor, el de Antigravity es el ejemplo: elige el color según
 el ángulo `a` (0..360, arrancando arriba y en sentido horario) y usa `GOOGLE[q]`.
 
-## 2. El catálogo (`const CATALOG`)
+## 2. El catálogo (`const CATALOG`) y el historial (`hist_key`)
 
 Una entrada por cada límite que el usuario pueda elegir mostrar. El `id` es la clave
 que viaja por todos lados; el `name` es lo que se lee en el popover.
@@ -45,6 +52,17 @@ const CATALOG: [Meta; 6] = [        // <- cambiar la cantidad
     Meta { id: "ds-week", src: Src::Ds, name: "semanal" },
 ];
 ```
+
+En `hist_key(id)` agregá la terna `(provider, group, window)` que se usa como clave
+en `history.db` y en el gráfico:
+
+```rust
+"ds-week" => Some(("deepseek", "DeepSeek", "semanal")),
+```
+
+El nombre de `window` tiene que contener un período que entienda `period_start`:
+`5 horas` / `five hour`, `semanal` / `week`, o `mensual` / `month`. Si no lo
+reconoce, el gráfico muestra "Sin fecha de reinicio".
 
 ## 3. El fetcher
 
@@ -93,7 +111,8 @@ enum Msg {
 ```
 
 En `apply` cada variante cae en el mismo `match` (hoy hace `Msg::Oc(r) => r`), así que
-agregá `Msg::Ds(r) => r`.
+agregá `Msg::Ds(r) => r`. `apply` ya guarda muestras en `history.db` para todo id que
+esté en `hist_key`.
 
 En `spawn_workers`, un hilo más:
 
@@ -101,14 +120,14 @@ En `spawn_workers`, un hilo más:
 std::thread::spawn(move || {
     let mut ultima = Instant::now() - Duration::from_secs(9_000);
     loop {
-    // solo consultar si el usuario tiene ese límite en alguno de los dos íconos
-    let on = app().slots.iter().any(|s| s.starts_with("ds-"));
-    if on && ultima.elapsed() >= Duration::from_secs(300) {
-        let res = deepseek();
-        ultima = Instant::now();
-        if tx.send(Msg::Ds(res)).is_err() { return; }
-    }
-    std::thread::sleep(Duration::from_secs(1));
+        // solo consultar si el usuario tiene ese límite en alguno de los dos íconos
+        let on = app().slots.iter().any(|s| s.starts_with("ds-"));
+        if on && ultima.elapsed() >= Duration::from_secs(300) {
+            let res = deepseek();
+            ultima = Instant::now();
+            if tx.send(Msg::Ds(res)).is_err() { return; }
+        }
+        std::thread::sleep(Duration::from_millis(500));
     }
 });
 ```
@@ -129,32 +148,25 @@ y en el constructor `values: [None; 6]`.
 
 ## 6. El popover
 
-`rows_layout()` arma las filas en orden de catálogo y hoy corta con `if i == 3`
-(para dejar aire entre grupos). Con un grupo nuevo, ese corte pasa a ser
-`if CATALOG[i].src != CATALOG[i - 1].src { y += 20; }`, que es más sano y no depende
-de cuántos límites tenga cada fuente.
+`rows_layout()` arma las filas en orden de catálogo y hoy corta con `if i == 0`
+(espacio del encabezado del primer grupo) e `if i == 3` (separación entre grupos).
+Con un grupo nuevo, reemplazalo por un corte basado en `CATALOG[i].src !=
+CATALOG[i - 1].src`, y agregá el encabezado del grupo en `draw_popover` junto a
+`OPENCODE GO` y `ANTIGRAVITY`.
 
-`draw_popover` dibuja los títulos de grupo con un array fijo:
-
-```rust
-for (gi, src) in [Src::Oc, Src::Agy].iter().enumerate() {
-    let gy = if gi == 0 { 44 } else { 146 };
-```
-
-Agregá `Src::Ds` al array y su `gy` (el anterior + filas * 28 + 20).
-
-Por último, el alto: `const H: i32 = 262`. Cada fila nueva son **28 px** y cada grupo
-nuevo **20 px** más. El pie se dibuja relativo a `H`, así que se acomoda solo.
+El alto es `const H: i32 = 584`; cada fila nueva suma `ROW_H` (28 px) y cada grupo
+nuevo ~22 px más. El pie se dibuja relativo a `H`, así que se acomoda solo. El
+gráfico se dibuja arriba del selector; no hay que tocarlo.
 
 ## Checklist
 
 - [ ] `Src` + color en `icon_for` + `source_name`
-- [ ] `CATALOG` (y su tamaño `[Meta; N]`)
+- [ ] `CATALOG` (y su tamaño `[Meta; N]`) + `hist_key`
 - [ ] `values: [Option<Value>; N]` y `[None; N]`
 - [ ] fetcher con `pct` restante y `reset` epoch
 - [ ] `Msg` + `apply`
 - [ ] worker con intervalo y gate por `slots`
-- [ ] grupo en `draw_popover` + `H`
+- [ ] filas y encabezado en `draw_popover` + `H`
 - [ ] `cargo build --release` y probar los dos íconos
 
 ## Trampas conocidas
@@ -167,3 +179,5 @@ nuevo **20 px** más. El pie se dibuja relativo a `H`, así que se acomoda solo.
   consola.
 - **Intervalos**: OpenCode es un GET barato (60 s). Un CLI que tarda 20 s como `agy`
   no puede ir a 60 s: 10 minutos y solo si está elegido.
+- **Historial**: si falta `hist_key`, el límite funciona en el ícono pero no guarda
+  historial ni muestra gráfico.
